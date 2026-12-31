@@ -2,14 +2,14 @@ import React, { useState, useEffect } from "react";
 import { auth, db } from "./firebase";
 import { onAuthStateChanged, signOut } from "firebase/auth";
 import {
-  collection, doc, onSnapshot, query, where, updateDoc, increment, arrayUnion
+  collection, doc, onSnapshot, query, where, updateDoc, increment, arrayUnion, addDoc, deleteDoc, serverTimestamp
 } from "firebase/firestore";
 import { THEMES } from "./themes";
 import AuthScreen from "./components/AuthScreen";
 import ExamRunner from "./components/ExamRunner";
 import AdminPanel from "./components/AdminPanel";
 import {
-  BookOpen, Trophy, ClipboardList, ShieldCheck, Coins, Lock, Crown, LogOut, Play
+  BookOpen, Trophy, Bell, User, ShieldCheck, Coins, Lock, Crown, LogOut, Play, Share2, Bookmark, Trash2, Plus, KeyRound
 } from "lucide-react";
 
 const ADMIN_EMAIL = "rabi144a@gmail.com";
@@ -18,12 +18,23 @@ export default function App() {
   const [user, setUser] = useState(null);
   const [authReady, setAuthReady] = useState(false);
   const [profile, setProfile] = useState(null);
-  const [settings, setSettings] = useState({ themeId: "indigo", showLeaderboard: true });
+  const [settings, setSettings] = useState({ themeId: "indigo" });
+  const [lbSettings, setLbSettings] = useState({ visible: true, activeExamId: "all", publishAt: "" });
   const [exams, setExams] = useState([]);
   const [results, setResults] = useState([]);
   const [leaderboard, setLeaderboard] = useState([]);
-  const [tab, setTab] = useState("exams");
+  const [notices, setNotices] = useState([]);
+
+  const [tab, setTab] = useState("exams"); // home (admin/profile) | exams | leaderboard | notice
   const [activeExam, setActiveExam] = useState(null);
+  const [examFilter, setExamFilter] = useState("all"); // all | normal | vip | completed
+  const [joinCode, setJoinCode] = useState("");
+  const [profileTab, setProfileTab] = useState("history"); // history | notes
+
+  // Notice composer (Admin only)
+  const [noticeTitle, setNoticeTitle] = useState("");
+  const [noticeBody, setNoticeBody] = useState("");
+  const [postingNotice, setPostingNotice] = useState(false);
 
   const theme = THEMES[settings.themeId] || THEMES.indigo;
   const isAdmin = user?.email?.toLowerCase() === ADMIN_EMAIL.toLowerCase();
@@ -37,55 +48,47 @@ export default function App() {
 
   useEffect(() => {
     if (!user) return;
-    const unsubSettings = onSnapshot(doc(db, "settings", "app"), (snap) => {
-      if (snap.exists()) setSettings((prev) => ({ ...prev, ...snap.data() }));
-    });
-    const unsubProfile = onSnapshot(doc(db, "users", user.uid), (snap) => {
-      if (snap.exists()) setProfile(snap.data());
-    });
-    const unsubExams = onSnapshot(collection(db, "exams"), (snap) => {
-      setExams(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
-    });
-    const unsubResults = onSnapshot(
-      query(collection(db, "results"), where("uid", "==", user.uid)),
-      (snap) => setResults(snap.docs.map((d) => ({ id: d.id, ...d.data() })))
-    );
-    const unsubLb = onSnapshot(collection(db, "leaderboard"), (snap) => {
-      const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-      list.sort((a, b) => (b.score || 0) - (a.score || 0));
-      setLeaderboard(list);
-    });
+    const unsubs = [];
 
-    return () => {
-      unsubSettings();
-      unsubProfile();
-      unsubExams();
-      unsubResults();
-      unsubLb();
-    };
+    unsubs.push(onSnapshot(doc(db, "settings", "app"), (snap) => {
+      if (snap.exists()) setSettings((prev) => ({ ...prev, ...snap.data() }));
+    }, () => {}));
+
+    unsubs.push(onSnapshot(doc(db, "settings", "leaderboard"), (snap) => {
+      if (snap.exists()) setLbSettings((prev) => ({ ...prev, ...snap.data() }));
+    }, () => {}));
+
+    unsubs.push(onSnapshot(doc(db, "users", user.uid), (snap) => {
+      if (snap.exists()) setProfile(snap.data());
+    }, () => {}));
+
+    unsubs.push(onSnapshot(collection(db, "exams"), (snap) => {
+      setExams(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+    }, () => {}));
+
+    unsubs.push(onSnapshot(query(collection(db, "results"), where("uid", "==", user.uid)), (snap) => {
+      const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }))
+        .sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
+      setResults(list);
+    }, () => {}));
+
+    unsubs.push(onSnapshot(collection(db, "leaderboard"), (snap) => {
+      const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }))
+        .sort((a, b) => (Number(b.score) || 0) - (Number(a.score) || 0));
+      setLeaderboard(list);
+    }, () => {}));
+
+    unsubs.push(onSnapshot(collection(db, "notices"), (snap) => {
+      const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }))
+        .sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
+      setNotices(list);
+    }, () => {}));
+
+    return () => unsubs.forEach((u) => u && u());
   }, [user]);
 
-  const unlockVipExam = async (exam) => {
-    const cost = exam.vipCost || 0;
-    if ((profile?.tokens || 0) < cost) {
-      return alert(`You need ${cost} tokens to unlock this VIP exam.`);
-    }
-    if (!window.confirm(`Spend ${cost} tokens to unlock "${exam.title}"?`)) return;
-    await updateDoc(doc(db, "users", user.uid), {
-      tokens: increment(-cost),
-      unlockedVipExams: arrayUnion(exam.id),
-    });
-  };
-
-  if (!authReady) {
-    return (
-      <div className={`min-h-screen flex items-center justify-center ${theme.bg} ${theme.text}`}>
-        Loading Adhyayan...
-      </div>
-    );
-  }
-
-  if (!user) return <AuthScreen theme={theme} />;
+  if (!authReady) return <div style={{ padding: 40, textAlign: "center", color: "#4f46e5" }}>Loading Adhyayan...</div>;
+  if (!user) return <AuthScreen />;
 
   if (activeExam) {
     return (
@@ -93,162 +96,429 @@ export default function App() {
         exam={activeExam}
         user={user}
         userProfile={profile}
-        theme={theme}
-        onExit={() => setActiveExam(null)}
+        onClose={() => setActiveExam(null)}
       />
     );
   }
 
+  const attemptedIds = profile?.attemptedExams || [];
+  const unlockedIds = profile?.unlockedExams || [];
+  const myNotes = profile?.notes || [];
+  const tokens = profile?.tokens ?? 0;
+
+  const handleUnlockAndStart = async (exam) => {
+    if (exam.isVip && !isAdmin && !unlockedIds.includes(exam.id)) {
+      const cost = Number(exam.vipCost) || 0;
+      if (tokens < cost) return alert(`You need ${cost} tokens to unlock this VIP exam. You have ${tokens}.`);
+      if (!window.confirm(`Unlock "${exam.title}" for ${cost} tokens?`)) return;
+      await updateDoc(doc(db, "users", user.uid), {
+        tokens: increment(-cost),
+        unlockedExams: arrayUnion(exam.id),
+      });
+    }
+    setActiveExam(exam);
+  };
+
+  const handleShareExam = async (exam) => {
+    const code = exam.code || exam.id.slice(0, 6).toUpperCase();
+    const text = `Take the "${exam.title}" exam on Adhyayan!\nExam Code: ${code}\nOpen Adhyayan → Exam → Enter Code: ${code}`;
+    if (navigator.share) {
+      try { await navigator.share({ title: exam.title, text }); return; } catch {}
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      alert(`Share text copied!\nCode: ${code}`);
+    } catch {
+      alert(`Exam Code: ${code}`);
+    }
+  };
+
+  const handleJoinByCode = () => {
+    const c = joinCode.trim().toUpperCase();
+    if (!c) return;
+    const found = exams.find(
+      (e) => (e.code && e.code.toUpperCase() === c) || e.id.slice(0, 6).toUpperCase() === c
+    );
+    if (!found) return alert("No exam found with that code.");
+    setJoinCode("");
+    handleUnlockAndStart(found);
+  };
+
+  const handlePostNotice = async () => {
+    if (!noticeTitle.trim() || !noticeBody.trim()) return alert("Enter both title and message.");
+    setPostingNotice(true);
+    try {
+      await addDoc(collection(db, "notices"), {
+        title: noticeTitle.trim(),
+        body: noticeBody.trim(),
+        author: profile?.name || "Admin",
+        createdAt: serverTimestamp(),
+      });
+      setNoticeTitle("");
+      setNoticeBody("");
+    } catch (e) {
+      alert("Error: " + e.message);
+    } finally {
+      setPostingNotice(false);
+    }
+  };
+
+  const handleDeleteNotice = async (id) => {
+    if (!window.confirm("Delete this notice?")) return;
+    await deleteDoc(doc(db, "notices", id));
+  };
+
+  const filteredExams = exams.filter((ex) => {
+    if (examFilter === "normal") return !ex.isVip;
+    if (examFilter === "vip") return Boolean(ex.isVip);
+    if (examFilter === "completed") return attemptedIds.includes(ex.id);
+    return true;
+  });
+
+  // Leaderboard visibility check
+  const nowMs = Date.now();
+  const publishMs = lbSettings.publishAt ? new Date(lbSettings.publishAt).getTime() : 0;
+  const lbAllowed = lbSettings.visible !== false && (!publishMs || nowMs >= publishMs);
+  const visibleLeaderboard = leaderboard.filter(
+    (item) => lbSettings.activeExamId === "all" || !lbSettings.activeExamId || item.examId === lbSettings.activeExamId
+  );
+
   return (
-    <div className={`min-h-screen ${theme.bg} ${theme.text}`}>
-      {/* Header */}
-      <header className={`sticky top-0 z-10 border-b px-5 py-4 flex items-center justify-between backdrop-blur-xl ${theme.surface}`}>
-        <div className="flex items-center gap-2.5">
-          <div className={`w-9 h-9 rounded-xl bg-gradient-to-br ${theme.gradient} flex items-center justify-center`}>
-            <BookOpen className="w-5 h-5 text-white" />
-          </div>
+    <div style={st.shell}>
+      {/* TOP BAR */}
+      <header style={st.topBar}>
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <div style={st.logoBox}><BookOpen size={20} color="#fff" /></div>
           <div>
-            <h1 className="text-base font-bold leading-tight">Adhyayan</h1>
-            <p className={`text-[11px] ${theme.muted}`}>{profile?.name || user.email}</p>
+            <div style={st.brand}>Adhyayan</div>
+            <div style={st.subBrand}>{profile?.name || user.email}</div>
           </div>
         </div>
-        <div className="flex items-center gap-2.5">
-          <div className={`flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold ${theme.accentSoft}`}>
-            <Coins className="w-3.5 h-3.5" /> {profile?.tokens ?? 0}
-          </div>
-          <button onClick={() => signOut(auth)} className="p-2 rounded-xl hover:bg-white/10" title="Sign Out">
-            <LogOut className="w-4 h-4" />
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <div style={st.tokenPill}><Coins size={15} color="#4f46e5" /> {tokens}</div>
+          <button style={st.iconBtn} onClick={() => signOut(auth)} title="Sign Out">
+            <LogOut size={18} color="#475569" />
           </button>
         </div>
       </header>
 
-      {/* Main Content */}
-      <main className="p-5 max-w-2xl mx-auto pb-24">
-        {tab === "exams" && (
-          <div className="space-y-3.5">
-            <h2 className="text-lg font-bold mb-2">Available Mock Tests</h2>
-            {exams.length === 0 && (
-              <div className={`rounded-3xl border p-8 text-center text-sm ${theme.card} ${theme.muted}`}>
-                No exams published yet.
-              </div>
-            )}
-            {exams.map((ex) => {
-              const unlocked = !ex.isVip || isAdmin || (profile?.unlockedVipExams || []).includes(ex.id);
-              return (
-                <div key={ex.id} className={`rounded-3xl border p-5 flex items-center justify-between gap-4 shadow-lg ${theme.card}`}>
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-bold text-sm">{ex.title}</span>
-                      {ex.isVip && (
-                        <span className="inline-flex items-center gap-1 rounded-lg bg-amber-500/20 text-amber-400 px-2 py-0.5 text-[10px] font-bold">
-                          <Crown className="w-3 h-3" /> VIP
-                        </span>
-                      )}
-                    </div>
-                    <div className={`text-xs mt-1 ${theme.muted}`}>
-                      {ex.questions?.length || 0} Qs • {ex.duration} mins • +{ex.tokenReward ?? 10} Tokens
-                    </div>
+      {/* MAIN CONTENT */}
+      <main style={st.main}>
+        {/* TAB 1: ADMIN (for admin) OR MY PROFILE (for student) */}
+        {tab === "home" && (
+          isAdmin ? (
+            <AdminPanel onSignOut={() => signOut(auth)} />
+          ) : (
+            <div style={st.col}>
+              <div style={st.heroCard}>
+                <div style={{ fontSize: 13, opacity: 0.85 }}>Student Profile</div>
+                <div style={{ fontSize: 22, fontWeight: 800, marginTop: 2 }}>{profile?.name || "Student"}</div>
+                <div style={{ fontSize: 12, opacity: 0.8 }}>{user.email}</div>
+                <div style={st.statRow}>
+                  <div style={st.statBox}>
+                    <div style={st.statNum}>{tokens}</div>
+                    <div style={st.statLbl}>Tokens</div>
                   </div>
-                  {unlocked ? (
-                    <button
-                      onClick={() => setActiveExam(ex)}
-                      className={`rounded-2xl px-4 py-2.5 text-xs font-semibold flex items-center gap-1.5 shrink-0 ${theme.accent}`}
-                    >
-                      <Play className="w-3.5 h-3.5" /> Start
-                    </button>
-                  ) : (
-                    <button
-                      onClick={() => unlockVipExam(ex)}
-                      className="rounded-2xl px-4 py-2.5 text-xs font-semibold bg-amber-500/20 text-amber-400 border border-amber-500/30 flex items-center gap-1.5 shrink-0"
-                    >
-                      <Lock className="w-3.5 h-3.5" /> {ex.vipCost}
-                    </button>
+                  <div style={st.statBox}>
+                    <div style={st.statNum}>{results.length}</div>
+                    <div style={st.statLbl}>Attended</div>
+                  </div>
+                  <div style={st.statBox}>
+                    <div style={st.statNum}>{myNotes.length}</div>
+                    <div style={st.statLbl}>Notes</div>
+                  </div>
+                </div>
+              </div>
+
+              <div style={st.segRow}>
+                <button
+                  style={{ ...st.segBtn, ...(profileTab === "history" ? st.segActive : {}) }}
+                  onClick={() => setProfileTab("history")}
+                >
+                  Exam Scores ({results.length})
+                </button>
+                <button
+                  style={{ ...st.segBtn, ...(profileTab === "notes" ? st.segActive : {}) }}
+                  onClick={() => setProfileTab("notes")}
+                >
+                  Saved Notes ({myNotes.length})
+                </button>
+              </div>
+
+              {profileTab === "history" && (
+                <div style={st.col}>
+                  {results.length === 0 && <div style={st.empty}>You haven't attended any exam yet.</div>}
+                  {results.map((r) => (
+                    <div key={r.id} style={st.card}>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                        <strong style={{ color: "#1e1b4b" }}>{r.examTitle}</strong>
+                        <span style={st.scoreBadge}>{r.score} / {r.total}</span>
+                      </div>
+                      <div style={{ fontSize: 12, color: "#64748b", marginTop: 6 }}>
+                        Correct: {r.correct} • Wrong: {r.wrong} • Tokens Earned: +{r.earnedTokens ?? 0}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {profileTab === "notes" && (
+                <div style={st.col}>
+                  {myNotes.length === 0 && (
+                    <div style={st.empty}>No saved notes yet. Tap the bookmark icon during an exam to save questions here!</div>
                   )}
+                  {myNotes.map((n, idx) => (
+                    <div key={idx} style={st.card}>
+                      <div style={{ fontSize: 11, fontWeight: 700, color: "#4f46e5", marginBottom: 4 }}>{n.examTitle}</div>
+                      <div style={{ fontWeight: 700, color: "#0f172a", marginBottom: 6 }}>{n.question}</div>
+                      <div style={{ fontSize: 13, color: "#15803d", fontWeight: 600 }}>Answer: {n.correctAnswer}</div>
+                      {n.explanation && <div style={{ fontSize: 12, color: "#475569", marginTop: 4 }}>Reason: {n.explanation}</div>}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )
+        )}
+
+        {/* TAB 2: EXAM */}
+        {tab === "exams" && (
+          <div style={st.col}>
+            <div style={st.heroCard}>
+              <div style={{ fontSize: 13, opacity: 0.9 }}>Welcome back,</div>
+              <div style={{ fontSize: 20, fontWeight: 800 }}>{profile?.name || "Student"}</div>
+              <div style={{ display: "flex", gap: 14, marginTop: 10, fontSize: 13 }}>
+                <span>🪙 <b>{tokens}</b> Tokens</span>
+                <span>📝 <b>{results.length}</b> Taken</span>
+                <span>📚 <b>{exams.length}</b> Live</span>
+              </div>
+            </div>
+
+            {/* JOIN BY CODE */}
+            <div style={st.codeBar}>
+              <KeyRound size={18} color="#4f46e5" />
+              <input
+                style={st.codeInput}
+                placeholder="Enter Exam Code to join..."
+                value={joinCode}
+                onChange={(e) => setJoinCode(e.target.value)}
+              />
+              <button style={st.codeBtn} onClick={handleJoinByCode}>Join</button>
+            </div>
+
+            {/* FILTER PILLS */}
+            <div style={st.filterRow}>
+              {[
+                { id: "all", label: "All" },
+                { id: "normal", label: "Normal" },
+                { id: "vip", label: "VIP 👑" },
+                { id: "completed", label: "Done ✓" },
+              ].map((f) => (
+                <button
+                  key={f.id}
+                  style={{ ...st.filterPill, ...(examFilter === f.id ? st.filterActive : {}) }}
+                  onClick={() => setExamFilter(f.id)}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+
+            {filteredExams.length === 0 && <div style={st.empty}>No exams in this category.</div>}
+
+            {filteredExams.map((ex) => {
+              const isUnlocked = !ex.isVip || isAdmin || unlockedIds.includes(ex.id);
+              const isDone = attemptedIds.includes(ex.id);
+              const code = ex.code || ex.id.slice(0, 6).toUpperCase();
+              return (
+                <div
+                  key={ex.id}
+                  style={{
+                    ...st.examCard,
+                    borderLeft: `4px solid ${ex.isVip ? "#f59e0b" : "#4f46e5"}`,
+                  }}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
+                    <div>
+                      <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                        <strong style={{ fontSize: 16, color: "#0f172a" }}>{ex.title}</strong>
+                        {ex.isVip && <Crown size={15} color="#f59e0b" />}
+                        {isDone && <span style={st.doneTag}>Done</span>}
+                      </div>
+                      <div style={{ fontSize: 12, color: "#64748b", marginTop: 4 }}>
+                        {ex.questionCount || ex.questions?.length || 0} Qs • {ex.duration} min • Up to +{ex.tokenReward ?? 0} 🪙
+                      </div>
+                      <div style={{ fontSize: 11, color: "#6366f1", marginTop: 3, fontWeight: 600 }}>
+                        Code: {code}
+                      </div>
+                    </div>
+                    <button style={st.shareBtn} onClick={() => handleShareExam(ex)} title="Share Exam">
+                      <Share2 size={16} color="#4f46e5" />
+                    </button>
+                  </div>
+
+                  <button
+                    style={{
+                      ...st.startBtn,
+                      background: isUnlocked ? "#2563eb" : "#d97706",
+                    }}
+                    onClick={() => handleUnlockAndStart(ex)}
+                  >
+                    {isUnlocked ? (
+                      <><Play size={15} /> Start Exam</>
+                    ) : (
+                      <><Lock size={15} /> Unlock ({ex.vipCost || 0} Tokens)</>
+                    )}
+                  </button>
                 </div>
               );
             })}
           </div>
         )}
 
-        {tab === "results" && (
-          <div className="space-y-3">
-            <h2 className="text-lg font-bold mb-2">My Private Results</h2>
-            {results.length === 0 && (
-              <div className={`rounded-3xl border p-8 text-center text-sm ${theme.card} ${theme.muted}`}>
-                You haven't taken any exams yet.
+        {/* TAB 3: LEADERBOARD */}
+        {tab === "leaderboard" && (
+          <div style={st.col}>
+            <h2 style={st.secTitle}>Leaderboard</h2>
+            {!lbAllowed && !isAdmin ? (
+              <div style={st.empty}>
+                Leaderboard is currently hidden by the teacher.
+                {lbSettings.publishAt ? ` It will open at ${new Date(lbSettings.publishAt).toLocaleString()}.` : ""}
+              </div>
+            ) : (
+              <>
+                {lbSettings.activeExamId && lbSettings.activeExamId !== "all" && (
+                  <div style={{ fontSize: 12, color: "#4f46e5", fontWeight: 700 }}>
+                    Showing: {exams.find((e) => e.id === lbSettings.activeExamId)?.title || "Selected Exam"}
+                  </div>
+                )}
+                {visibleLeaderboard.length === 0 && <div style={st.empty}>No scores on the leaderboard yet.</div>}
+                {visibleLeaderboard.map((lb, i) => (
+                  <div key={lb.id} style={{ ...st.card, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                      <div style={{ ...st.rankCircle, background: i === 0 ? "#fef3c7" : "#e0e7ff", color: i === 0 ? "#b45309" : "#312e81" }}>
+                        #{i + 1}
+                      </div>
+                      <div>
+                        <div style={{ fontWeight: 700, color: "#0f172a" }}>{lb.userName || "Student"}</div>
+                        <div style={{ fontSize: 12, color: "#64748b" }}>{lb.examTitle}</div>
+                      </div>
+                    </div>
+                    <strong style={{ color: "#15803d", fontSize: 16 }}>{lb.score}</strong>
+                  </div>
+                ))}
+              </>
+            )}
+          </div>
+        )}
+
+        {/* TAB 4: NOTICE */}
+        {tab === "notice" && (
+          <div style={st.col}>
+            <h2 style={st.secTitle}>Notice Board</h2>
+
+            {isAdmin && (
+              <div style={st.card}>
+                <div style={{ fontWeight: 700, color: "#312e81", marginBottom: 8 }}>Post a Notice (Admin Only)</div>
+                <input
+                  style={st.input}
+                  placeholder="Notice Title..."
+                  value={noticeTitle}
+                  onChange={(e) => setNoticeTitle(e.target.value)}
+                />
+                <textarea
+                  rows={3}
+                  style={st.input}
+                  placeholder="Write your announcement..."
+                  value={noticeBody}
+                  onChange={(e) => setNoticeBody(e.target.value)}
+                />
+                <button style={st.postBtn} disabled={postingNotice} onClick={handlePostNotice}>
+                  <Plus size={16} /> {postingNotice ? "Posting..." : "Post Notice"}
+                </button>
               </div>
             )}
-            {results.map((r) => (
-              <div key={r.id} className={`rounded-3xl border p-4 flex items-center justify-between ${theme.card}`}>
-                <div>
-                  <div className="font-semibold text-sm">{r.examTitle}</div>
-                  <div className={`text-xs mt-0.5 ${theme.muted}`}>
-                    ✓ {r.correct} • ✗ {r.wrong} • Skipped {r.skipped}
-                  </div>
+
+            {notices.length === 0 && <div style={st.empty}>No notices posted yet.</div>}
+            {notices.map((n) => (
+              <div key={n.id} style={st.card}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
+                  <strong style={{ color: "#1e1b4b", fontSize: 16 }}>{n.title}</strong>
+                  {isAdmin && (
+                    <button style={st.delIconBtn} onClick={() => handleDeleteNotice(n.id)}>
+                      <Trash2 size={15} color="#b91c1c" />
+                    </button>
+                  )}
                 </div>
-                <div className="text-right">
-                  <div className="text-base font-extrabold">{r.score} / {r.total}</div>
-                  {r.earnedTokens > 0 && <div className="text-[11px] text-emerald-400">+{r.earnedTokens} tokens</div>}
+                <div style={{ fontSize: 14, color: "#334155", marginTop: 6, whiteSpace: "pre-wrap" }}>{n.body}</div>
+                <div style={{ fontSize: 11, color: "#94a3b8", marginTop: 8 }}>
+                  {n.createdAt?.seconds ? new Date(n.createdAt.seconds * 1000).toLocaleString() : "Just now"}
                 </div>
               </div>
             ))}
           </div>
         )}
-
-        {tab === "leaderboard" && (
-          <div className="space-y-3">
-            <h2 className="text-lg font-bold mb-2">Leaderboard</h2>
-            {!(settings.showLeaderboard ?? true) && !isAdmin ? (
-              <div className={`rounded-3xl border p-8 text-center text-sm ${theme.card} ${theme.muted}`}>
-                Leaderboard is currently hidden by Admin.
-              </div>
-            ) : leaderboard.length === 0 ? (
-              <div className={`rounded-3xl border p-8 text-center text-sm ${theme.card} ${theme.muted}`}>
-                No scores yet.
-              </div>
-            ) : (
-              leaderboard.map((entry, idx) => (
-                <div key={entry.id} className={`rounded-2xl border p-4 flex items-center justify-between ${theme.card}`}>
-                  <div className="flex items-center gap-3">
-                    <div className={`w-8 h-8 rounded-xl flex items-center justify-center text-xs font-bold ${idx < 3 ? theme.accent : theme.surface}`}>
-                      #{idx + 1}
-                    </div>
-                    <div>
-                      <div className="text-sm font-semibold">{entry.userName}</div>
-                      <div className={`text-[11px] ${theme.muted}`}>{entry.examTitle}</div>
-                    </div>
-                  </div>
-                  <div className="font-bold text-sm">{entry.score} / {entry.total}</div>
-                </div>
-              ))
-            )}
-          </div>
-        )}
-
-        {tab === "admin" && isAdmin && (
-          <AdminPanel exams={exams} settings={settings} theme={theme} />
-        )}
       </main>
 
-      {/* Bottom Navigation */}
-      <nav className={`fixed bottom-0 inset-x-0 border-t px-4 py-2.5 flex justify-around backdrop-blur-xl ${theme.surface}`}>
-        <button onClick={() => setTab("exams")} className={`flex flex-col items-center gap-1 text-[11px] font-medium ${tab === "exams" ? "text-indigo-400" : theme.muted}`}>
-          <BookOpen className="w-5 h-5" /> Exams
+      {/* BOTTOM 4-TAB BAR */}
+      <nav style={st.bottomNav}>
+        <button style={{ ...st.navBtn, color: tab === "home" ? "#4f46e5" : "#64748b" }} onClick={() => setTab("home")}>
+          {isAdmin ? <ShieldCheck size={22} /> : <User size={22} />}
+          <span>{isAdmin ? "Admin" : "My Profile"}</span>
         </button>
-        <button onClick={() => setTab("results")} className={`flex flex-col items-center gap-1 text-[11px] font-medium ${tab === "results" ? "text-indigo-400" : theme.muted}`}>
-          <ClipboardList className="w-5 h-5" /> Results
+        <button style={{ ...st.navBtn, color: tab === "exams" ? "#4f46e5" : "#64748b" }} onClick={() => setTab("exams")}>
+          <BookOpen size={22} />
+          <span>Exam</span>
         </button>
-        {((settings.showLeaderboard ?? true) || isAdmin) && (
-          <button onClick={() => setTab("leaderboard")} className={`flex flex-col items-center gap-1 text-[11px] font-medium ${tab === "leaderboard" ? "text-indigo-400" : theme.muted}`}>
-            <Trophy className="w-5 h-5" /> Ranks
-          </button>
-        )}
-        {isAdmin && (
-          <button onClick={() => setTab("admin")} className={`flex flex-col items-center gap-1 text-[11px] font-medium ${tab === "admin" ? "text-indigo-400" : theme.muted}`}>
-            <ShieldCheck className="w-5 h-5" /> Admin
-          </button>
-        )}
+        <button style={{ ...st.navBtn, color: tab === "leaderboard" ? "#4f46e5" : "#64748b" }} onClick={() => setTab("leaderboard")}>
+          <Trophy size={22} />
+          <span>Leaderboard</span>
+        </button>
+        <button style={{ ...st.navBtn, color: tab === "notice" ? "#4f46e5" : "#64748b" }} onClick={() => setTab("notice")}>
+          <Bell size={22} />
+          <span>Notice</span>
+        </button>
       </nav>
     </div>
   );
 }
+
+const st = {
+  shell: { minHeight: "100vh", background: "#f8fafc", paddingBottom: 80, fontFamily: "system-ui, sans-serif" },
+  topBar: { display: "flex", justifyContent: "space-between", alignItems: "center", padding: "12px 16px", background: "#fff", borderBottom: "1px solid #e2e8f0", position: "sticky", top: 0, zIndex: 20 },
+  logoBox: { width: 38, height: 38, borderRadius: 10, background: "linear-gradient(135deg,#4f46e5,#2563eb)", display: "flex", alignItems: "center", justifyContent: "center" },
+  brand: { fontWeight: 800, fontSize: 17, color: "#0f172a" },
+  subBrand: { fontSize: 12, color: "#64748b" },
+  tokenPill: { display: "flex", alignItems: "center", gap: 5, background: "#eef2ff", color: "#312e81", padding: "6px 12px", borderRadius: 99, fontWeight: 700, fontSize: 13 },
+  iconBtn: { background: "transparent", border: "none", padding: 6, cursor: "pointer" },
+  main: { maxWidth: 640, margin: "0 auto", padding: 14 },
+  col: { display: "flex", flexDirection: "column", gap: 12 },
+  secTitle: { margin: "4px 0", fontSize: 20, fontWeight: 800, color: "#1e1b4b" },
+  heroCard: { background: "linear-gradient(135deg,#312e81,#4f46e5)", color: "#fff", borderRadius: 16, padding: 18, boxShadow: "0 6px 18px rgba(79,70,229,0.22)" },
+  statRow: { display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8, marginTop: 14 },
+  statBox: { background: "rgba(255,255,255,0.14)", borderRadius: 10, padding: "10px 6px", textAlign: "center" },
+  statNum: { fontSize: 18, fontWeight: 800 },
+  statLbl: { fontSize: 11, opacity: 0.85 },
+  segRow: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 },
+  segBtn: { padding: "10px", borderRadius: 10, border: "1px solid #cbd5e1", background: "#fff", fontWeight: 700, color: "#475569" },
+  segActive: { background: "#4f46e5", color: "#fff", borderColor: "#4f46e5" },
+  codeBar: { display: "flex", alignItems: "center", gap: 8, background: "#fff", padding: "8px 10px", borderRadius: 12, border: "1px solid #e2e8f0" },
+  codeInput: { flex: 1, border: "none", outline: "none", fontSize: 14, color: "#0f172a" },
+  codeBtn: { background: "#4f46e5", color: "#fff", border: "none", borderRadius: 8, padding: "8px 14px", fontWeight: 700, fontSize: 13 },
+  filterRow: { display: "flex", gap: 8, overflowX: "auto" },
+  filterPill: { padding: "7px 14px", borderRadius: 99, border: "1px solid #cbd5e1", background: "#fff", color: "#475569", fontWeight: 700, fontSize: 13, whiteSpace: "nowrap" },
+  filterActive: { background: "#312e81", color: "#fff", borderColor: "#312e81" },
+  card: { background: "#fff", borderRadius: 14, padding: 14, border: "1px solid #e2e8f0", boxShadow: "0 1px 4px rgba(0,0,0,0.03)" },
+  examCard: { background: "#fff", borderRadius: 14, padding: 14, border: "1px solid #e2e8f0", boxShadow: "0 2px 8px rgba(0,0,0,0.04)", display: "flex", flexDirection: "column", gap: 12 },
+  doneTag: { background: "#dcfce7", color: "#15803d", fontSize: 11, fontWeight: 700, padding: "2px 7px", borderRadius: 99 },
+  shareBtn: { background: "#eef2ff", border: "none", borderRadius: 8, padding: 8, cursor: "pointer" },
+  startBtn: { display: "flex", alignItems: "center", justifyContent: "center", gap: 6, color: "#fff", border: "none", borderRadius: 10, padding: "11px", fontWeight: 700, fontSize: 14 },
+  scoreBadge: { background: "#dcfce7", color: "#15803d", padding: "3px 10px", borderRadius: 99, fontWeight: 800, fontSize: 13 },
+  rankCircle: { width: 34, height: 34, borderRadius: 99, display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 800, fontSize: 13 },
+  input: { width: "100%", boxSizing: "border-box", padding: 10, borderRadius: 8, border: "1px solid #cbd5e1", marginBottom: 8, fontSize: 14 },
+  postBtn: { display: "flex", alignItems: "center", justifyContent: "center", gap: 6, width: "100%", background: "#15803d", color: "#fff", border: "none", borderRadius: 10, padding: 11, fontWeight: 700 },
+  delIconBtn: { background: "#fee2e2", border: "none", borderRadius: 8, padding: 6 },
+  empty: { textAlign: "center", color: "#64748b", padding: 28, background: "#fff", borderRadius: 14, border: "1px dashed #cbd5e1", fontSize: 14 },
+  bottomNav: { position: "fixed", bottom: 0, left: 0, right: 0, background: "#fff", borderTop: "1px solid #e2e8f0", display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1fr", padding: "8px 0", zIndex: 30 },
+  navBtn: { display: "flex", flexDirection: "column", alignItems: "center", gap: 3, background: "transparent", border: "none", fontSize: 11, fontWeight: 700 },
+};

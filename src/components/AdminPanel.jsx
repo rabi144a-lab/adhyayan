@@ -31,6 +31,9 @@ export default function AdminPanel({ onSignOut }) {
   const [results, setResults] = useState([]);
   const [leaderboard, setLeaderboard] = useState([]);
   const [showLeaderboard, setShowLeaderboard] = useState(true);
+  const [lbExamId, setLbExamId] = useState("all");
+  const [lbPublishAt, setLbPublishAt] = useState("");
+  const [expandedResult, setExpandedResult] = useState(null);
 
   const [editingId, setEditingId] = useState(null);
   const [form, setForm] = useState(DEFAULT_EXAM);
@@ -52,6 +55,7 @@ export default function AdminPanel({ onSignOut }) {
       setResults(
         reSnap.docs
           .map((d) => ({ id: d.id, ...d.data() }))
+          .filter((r) => !r.hiddenFromAdmin)
           .sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0))
       );
       setLeaderboard(
@@ -60,7 +64,7 @@ export default function AdminPanel({ onSignOut }) {
           .sort((a, b) => (Number(b.score) || 0) - (Number(a.score) || 0))
       );
       const setSnap = await getDoc(doc(db, 'settings', 'leaderboard'));
-      if (setSnap.exists()) setShowLeaderboard(setSnap.data().visible !== false);
+      if (setSnap.exists()) { const d = setSnap.data(); setShowLeaderboard(d.visible !== false); setLbExamId(d.activeExamId || "all"); setLbPublishAt(d.publishAt || ""); }
     } catch (e) {
       console.error(e);
     }
@@ -181,6 +185,7 @@ export default function AdminPanel({ onSignOut }) {
       const payload = {
         title: form.title.trim(),
         slug,
+        code: form.code || (form.title.replace(/[^a-zA-Z0-9]/g, "").slice(0, 3).toUpperCase() || "EXM") + Math.floor(100 + Math.random() * 900),
         isVip: Boolean(form.isVip),
         accessMode: form.isVip ? 'VIP (Token Unlock)' : 'Public (Discoverable)',
         vipCost: form.isVip ? Number(form.vipCost) || 0 : 0,
@@ -229,6 +234,21 @@ export default function AdminPanel({ onSignOut }) {
     const next = !showLeaderboard;
     setShowLeaderboard(next);
     await setDoc(doc(db, 'settings', 'leaderboard'), { visible: next, updatedAt: serverTimestamp() }, { merge: true });
+  };
+
+  const saveLbConfig = async (patch = {}) => {
+    const next = { visible: showLeaderboard, activeExamId: lbExamId, publishAt: lbPublishAt, ...patch };
+    setShowLeaderboard(next.visible);
+    setLbExamId(next.activeExamId);
+    setLbPublishAt(next.publishAt);
+    await setDoc(doc(db, "settings", "leaderboard"), { ...next, updatedAt: serverTimestamp() }, { merge: true });
+    alert("Leaderboard settings saved!");
+  };
+
+  const hideResultForAdmin = async (id) => {
+    if (!window.confirm("Hide this result from your Admin list? (Student still sees it & leaderboard is unchanged)")) return;
+    await updateDoc(doc(db, "results", id), { hiddenFromAdmin: true });
+    setResults((prev) => prev.filter((r) => r.id !== id));
   };
 
   const deleteLeaderboardEntry = async (id) => {
@@ -316,14 +336,35 @@ export default function AdminPanel({ onSignOut }) {
           {results.length === 0 && <p style={s.empty}>No exam results yet.</p>}
           {results.map((r) => (
             <div key={r.id} style={s.card}>
-              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                <strong style={{ color: '#1e1b4b' }}>{r.userName || 'Student'}</strong>
-                <strong style={{ color: '#15803d' }}>{r.score} / {r.total}</strong>
+              <div style={{ display: "flex", justifyContent: "space-between" }}>
+                <strong style={{ color: "#1e1b4b" }}>{r.userName || "Student"}</strong>
+                <strong style={{ color: "#15803d" }}>{r.score} / {r.total}</strong>
               </div>
-              <div style={{ fontSize: 13, color: '#475569', marginTop: 2 }}>{r.examTitle}</div>
-              <div style={{ fontSize: 12, color: '#64748b', marginTop: 4 }}>
+              <div style={{ fontSize: 13, color: "#475569", marginTop: 2 }}>{r.examTitle}</div>
+              <div style={{ fontSize: 12, color: "#64748b", marginTop: 4 }}>
                 Correct: {r.correct} | Wrong: {r.wrong} | Tokens: +{r.earnedTokens ?? 0}
               </div>
+              <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+                <button style={s.secondaryBtn} onClick={() => setExpandedResult(expandedResult === r.id ? null : r.id)}>
+                  {expandedResult === r.id ? "Hide Mistakes" : `Mistakes (${r.mistakes?.length || 0})`}
+                </button>
+                <button style={s.dangerBtn} onClick={() => hideResultForAdmin(r.id)}>Delete (Admin Only)</button>
+              </div>
+              {expandedResult === r.id && (
+                <div style={{ marginTop: 10, borderTop: "1px solid #e2e8f0", paddingTop: 8 }}>
+                  {(!r.mistakes || r.mistakes.length === 0) ? (
+                    <div style={{ fontSize: 12, color: "#15803d" }}>No mistakes recorded!</div>
+                  ) : (
+                    r.mistakes.map((m, idx) => (
+                      <div key={idx} style={{ fontSize: 12, marginBottom: 8, background: "#fef2f2", padding: 8, borderRadius: 8 }}>
+                        <div style={{ fontWeight: 700, color: "#0f172a" }}>Q{m.qNum}. {m.question}</div>
+                        <div style={{ color: "#b91c1c" }}>Picked: {m.pickedText}</div>
+                        <div style={{ color: "#15803d", fontWeight: 600 }}>Correct: {m.correctText}</div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
             </div>
           ))}
         </div>
@@ -332,12 +373,22 @@ export default function AdminPanel({ onSignOut }) {
       {/* LEADERBOARD */}
       {section === 'leaderboard' && (
         <div style={s.list}>
-          <div style={{ ...s.card, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={{ fontWeight: 700, color: '#1e1b4b' }}>
-              Student Leaderboard: {showLeaderboard ? 'Shown' : 'Hidden'}
-            </span>
-            <button style={showLeaderboard ? s.secondaryBtn : s.primaryBtn} onClick={toggleLeaderboard}>
-              {showLeaderboard ? 'Hide' : 'Show'}
+          <div style={s.card}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
+              <span style={{ fontWeight: 700, color: "#1e1b4b" }}>Status: {showLeaderboard ? "Shown" : "Hidden"}</span>
+              <button style={showLeaderboard ? s.secondaryBtn : s.primaryBtn} onClick={() => saveLbConfig({ visible: !showLeaderboard })}>
+                {showLeaderboard ? "Hide" : "Show"}
+              </button>
+            </div>
+            <label style={s.label}>Show Results For Exam</label>
+            <select style={s.input} value={lbExamId} onChange={(e) => setLbExamId(e.target.value)}>
+              <option value="all">All Exams</option>
+              {exams.map((ex) => <option key={ex.id} value={ex.id}>{ex.title}</option>)}
+            </select>
+            <label style={s.label}>Publish Time (Optional)</label>
+            <input type="datetime-local" style={s.input} value={lbPublishAt} onChange={(e) => setLbPublishAt(e.target.value)} />
+            <button style={{ ...s.primaryBtn, width: "100%", marginTop: 4 }} onClick={() => saveLbConfig()}>
+              Save Leaderboard Settings
             </button>
           </div>
           {leaderboard.length === 0 && <p style={s.empty}>No leaderboard entries yet.</p>}

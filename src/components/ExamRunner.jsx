@@ -1,30 +1,77 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect } from "react";
 import { db } from "../firebase";
 import {
-  addDoc, collection, doc, updateDoc, arrayUnion, increment, serverTimestamp, setDoc
+  collection, addDoc, doc, setDoc, updateDoc, increment, arrayUnion, serverTimestamp
 } from "firebase/firestore";
-import { Clock, ChevronLeft, ChevronRight, CheckCircle2, Award, X } from "lucide-react";
+import { Bookmark, X, Clock } from "lucide-react";
 
-export default function ExamRunner({ exam, user, userProfile, theme, onExit }) {
-  const [currentIdx, setCurrentIdx] = useState(0);
-  const [answers, setAnswers] = useState({});
-  const [timeLeft, setTimeLeft] = useState((exam.duration || 15) * 60);
-  const [submitting, setSubmitting] = useState(false);
-  const [result, setResult] = useState(null);
-
+export default function ExamRunner({ exam, user, userProfile, onClose }) {
   const questions = exam.questions || [];
-  const currentQ = questions[currentIdx];
+  const [current, setCurrent] = useState(0);
+  const [answers, setAnswers] = useState({});
+  const [timeLeft, setTimeLeft] = useState((Number(exam.duration) || 15) * 60);
+  const [submitting, setSubmitting] = useState(false);
+  const [resultSummary, setResultSummary] = useState(null);
+  const [savedNotesIdx, setSavedNotesIdx] = useState({});
 
-  const handleSubmit = useCallback(async () => {
-    if (submitting || result) return;
+  useEffect(() => {
+    if (resultSummary) return;
+    const t = setInterval(() => {
+      setTimeLeft((prev) => {
+        if (prev <= 1) {
+          clearInterval(t);
+          handleSubmit();
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(t);
+  }, [resultSummary]);
+
+  const handleBookmark = async (qIdx) => {
+    const q = questions[qIdx];
+    const qText = q.question || q.text || "";
+    const correctAns = q.options?.[q.correctIndex] || "";
+    try {
+      await updateDoc(doc(db, "users", user.uid), {
+        notes: arrayUnion({
+          examId: exam.id,
+          examTitle: exam.title,
+          question: qText,
+          correctAnswer: correctAns,
+          explanation: q.explanation || "",
+        }),
+      });
+      setSavedNotesIdx((p) => ({ ...p, [qIdx]: true }));
+    } catch (e) {
+      alert("Could not save note: " + e.message);
+    }
+  };
+
+  const handleSubmit = async () => {
+    if (submitting || resultSummary) return;
     setSubmitting(true);
 
     let correct = 0, wrong = 0, skipped = 0;
+    const mistakes = [];
+
     questions.forEach((q, idx) => {
       const picked = answers[idx];
-      if (picked === undefined) skipped++;
-      else if (picked === q.correctIndex) correct++;
-      else wrong++;
+      if (picked === undefined) {
+        skipped++;
+      } else if (picked === q.correctIndex) {
+        correct++;
+      } else {
+        wrong++;
+        mistakes.push({
+          qNum: idx + 1,
+          question: q.question || q.text || "",
+          pickedText: q.options?.[picked] || "",
+          correctText: q.options?.[q.correctIndex] || "",
+          explanation: q.explanation || "",
+        });
+      }
     });
 
     const markPerQ = Number(exam.marksPerCorrect ?? 1);
@@ -41,7 +88,9 @@ export default function ExamRunner({ exam, user, userProfile, theme, onExit }) {
         userName: userProfile?.name || user.email,
         examId: exam.id,
         examTitle: exam.title,
-        score, total, percentage: Number(percentage.toFixed(1)), correct, wrong, skipped, earnedTokens,
+        score, total, percentage: Number(percentage.toFixed(1)),
+        correct, wrong, skipped, earnedTokens, mistakes,
+        hiddenFromAdmin: false,
         createdAt: serverTimestamp(),
       });
 
@@ -52,7 +101,7 @@ export default function ExamRunner({ exam, user, userProfile, theme, onExit }) {
         examTitle: exam.title,
         score, total,
         updatedAt: serverTimestamp(),
-      }, { merge: true });
+      });
 
       if (isFirstAttempt) {
         await updateDoc(doc(db, "users", user.uid), {
@@ -60,121 +109,125 @@ export default function ExamRunner({ exam, user, userProfile, theme, onExit }) {
           attemptedExams: arrayUnion(exam.id),
         });
       }
-      setResult({ score, total, correct, wrong, skipped, earnedTokens, isFirstAttempt });
+
+      setResultSummary({ score, total, percentage: percentage.toFixed(1), correct, wrong, skipped, earnedTokens, mistakes });
     } catch (err) {
-      alert("Error saving result: " + err.message);
+      alert("Submit error: " + err.message);
     } finally {
       setSubmitting(false);
     }
-  }, [answers, exam, questions, result, submitting, user, userProfile]);
+  };
 
-  useEffect(() => {
-    if (result) return;
-    if (timeLeft <= 0) { handleSubmit(); return; }
-    const timer = setInterval(() => setTimeLeft((t) => t - 1), 1000);
-    return () => clearInterval(timer);
-  }, [timeLeft, result, handleSubmit]);
-
-  const formatTime = (s) => `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
-  if (result) {
+  if (resultSummary) {
     return (
-      <div className={`min-h-screen p-5 flex items-center justify-center ${theme.bg} ${theme.text}`}>
-        <div className={`w-full max-w-md rounded-3xl border p-6 text-center shadow-2xl ${theme.card}`}>
-          <div className={`w-16 h-16 mx-auto rounded-2xl bg-gradient-to-br ${theme.gradient} flex items-center justify-center mb-4`}>
-            <Award className="w-8 h-8 text-white" />
+      <div style={s.page}>
+        <div style={s.card}>
+          <h2 style={{ margin: 0, color: "#1e1b4b" }}>Exam Completed!</h2>
+          <div style={{ fontSize: 28, fontWeight: 800, color: "#15803d", margin: "12px 0" }}>
+            {resultSummary.score} / {resultSummary.total} ({resultSummary.percentage}%)
           </div>
-          <h2 className="text-2xl font-bold">Exam Completed!</h2>
-          <p className={`text-sm mt-1 ${theme.muted}`}>{exam.title}</p>
-          <div className="my-6 grid grid-cols-3 gap-3">
-            <div className={`rounded-2xl border p-3 ${theme.surface}`}>
-              <div className="text-lg font-bold text-emerald-400">{result.correct}</div>
-              <div className={`text-xs ${theme.muted}`}>Correct</div>
-            </div>
-            <div className={`rounded-2xl border p-3 ${theme.surface}`}>
-              <div className="text-lg font-bold text-rose-400">{result.wrong}</div>
-              <div className={`text-xs ${theme.muted}`}>Wrong</div>
-            </div>
-            <div className={`rounded-2xl border p-3 ${theme.surface}`}>
-              <div className="text-lg font-bold text-amber-400">{result.skipped}</div>
-              <div className={`text-xs ${theme.muted}`}>Skipped</div>
-            </div>
+          <div style={{ fontSize: 14, color: "#475569", marginBottom: 10 }}>
+            Correct: {resultSummary.correct} • Wrong: {resultSummary.wrong} • Skipped: {resultSummary.skipped}
           </div>
-          <div className={`rounded-2xl border p-4 mb-5 ${theme.accentSoft}`}>
-            <div className="text-xs uppercase opacity-80">Final Score</div>
-            <div className="text-3xl font-extrabold mt-1">{result.score} / {result.total}</div>
-            {result.earnedTokens > 0 && (
-              <div className="mt-2 text-xs font-semibold">+{result.earnedTokens} Tokens Earned!</div>
-            )}
+          <div style={{ background: "#eef2ff", color: "#312e81", padding: 10, borderRadius: 10, fontWeight: 700 }}>
+            Tokens Earned: +{resultSummary.earnedTokens} 🪙
           </div>
-          <button onClick={onExit} className={`w-full rounded-2xl py-3.5 text-sm font-semibold ${theme.accent}`}>
+          <button style={{ ...s.primaryBtn, width: "100%", marginTop: 14 }} onClick={onClose}>
             Back to Dashboard
           </button>
         </div>
+
+        {resultSummary.mistakes.length > 0 && (
+          <div style={{ marginTop: 14 }}>
+            <h3 style={{ color: "#b91c1c", marginBottom: 8 }}>Review Mistakes ({resultSummary.mistakes.length})</h3>
+            {resultSummary.mistakes.map((m, i) => (
+              <div key={i} style={{ ...s.card, marginBottom: 10 }}>
+                <div style={{ fontWeight: 700, color: "#0f172a" }}>Q{m.qNum}. {m.question}</div>
+                <div style={{ fontSize: 13, color: "#b91c1c", marginTop: 4 }}>Your Answer: {m.pickedText}</div>
+                <div style={{ fontSize: 13, color: "#15803d", fontWeight: 600 }}>Correct Answer: {m.correctText}</div>
+                {m.explanation && <div style={{ fontSize: 12, color: "#475569", marginTop: 4 }}>Reason: {m.explanation}</div>}
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     );
   }
 
+  const q = questions[current] || {};
+  const qText = q.question || q.text || "";
+  const mins = String(Math.floor(timeLeft / 60)).padStart(2, "0");
+  const secs = String(timeLeft % 60).padStart(2, "0");
+
   return (
-    <div className={`min-h-screen flex flex-col ${theme.bg} ${theme.text}`}>
-      <div className={`sticky top-0 z-10 border-b px-4 py-3 flex items-center justify-between backdrop-blur-lg ${theme.surface}`}>
-        <button onClick={onExit} className="p-2 rounded-xl hover:bg-white/10"><X className="w-5 h-5" /></button>
-        <div className="text-center">
-          <div className="text-sm font-semibold truncate max-w-[160px]">{exam.title}</div>
-          <div className={`text-xs ${theme.muted}`}>Q {currentIdx + 1} of {questions.length}</div>
+    <div style={s.page}>
+      <div style={s.topBar}>
+        <button style={s.iconBtn} onClick={onClose}><X size={22} color="#334155" /></button>
+        <div style={{ textAlign: "center" }}>
+          <div style={{ fontWeight: 800, color: "#0f172a" }}>{exam.title}</div>
+          <div style={{ fontSize: 12, color: "#64748b" }}>Q {current + 1} of {questions.length}</div>
         </div>
-        <div className={`flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold border ${timeLeft < 60 ? "bg-red-500/20 text-red-400 border-red-500/30" : theme.accentSoft}`}>
-          <Clock className="w-3.5 h-3.5" /> {formatTime(timeLeft)}
+        <div style={s.timer}><Clock size={14} /> {mins}:{secs}</div>
+      </div>
+
+      <div style={s.card}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8, marginBottom: 14 }}>
+          <div style={{ fontSize: 16, fontWeight: 700, color: "#0f172a" }}>{current + 1}. {qText}</div>
+          <button
+            style={{ ...s.bookmarkBtn, background: savedNotesIdx[current] ? "#dcfce7" : "#eef2ff" }}
+            onClick={() => handleBookmark(current)}
+            title="Save to Notes"
+          >
+            <Bookmark size={16} color={savedNotesIdx[current] ? "#15803d" : "#4f46e5"} />
+          </button>
+        </div>
+
+        <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+          {(q.options || []).map((opt, idx) => {
+            const active = answers[current] === idx;
+            return (
+              <button
+                key={idx}
+                style={{
+                  ...s.optBtn,
+                  background: active ? "#eef2ff" : "#fff",
+                  borderColor: active ? "#4f46e5" : "#e2e8f0",
+                }}
+                onClick={() => setAnswers((p) => ({ ...p, [current]: idx }))}
+              >
+                <strong style={{ color: active ? "#4f46e5" : "#334155" }}>{["A", "B", "C", "D"][idx]}.</strong> {opt}
+              </button>
+            );
+          })}
         </div>
       </div>
 
-      <div className="flex-1 p-5 max-w-2xl w-full mx-auto">
-        {currentQ && (
-          <div className={`rounded-3xl border p-6 shadow-xl ${theme.card}`}>
-            <p className="text-base font-medium leading-relaxed mb-6">{currentIdx + 1}. {currentQ.question}</p>
-            <div className="space-y-3">
-              {currentQ.options.map((opt, oIdx) => {
-                const selected = answers[currentIdx] === oIdx;
-                return (
-                  <button
-                    key={oIdx}
-                    onClick={() => setAnswers({ ...answers, [currentIdx]: oIdx })}
-                    className={`w-full text-left rounded-2xl border px-4 py-3.5 text-sm transition flex items-center justify-between ${
-                      selected ? `${theme.accentSoft} ring-2 ring-indigo-500/40 font-medium` : `${theme.surface} hover:opacity-90`
-                    }`}
-                  >
-                    <span><span className="font-bold mr-2">{String.fromCharCode(65 + oIdx)}.</span>{opt}</span>
-                    {selected && <CheckCircle2 className="w-4 h-4 shrink-0" />}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        )}
-        <div className="mt-5 flex flex-wrap gap-2 justify-center">
-          {questions.map((_, idx) => (
-            <button
-              key={idx}
-              onClick={() => setCurrentIdx(idx)}
-              className={`w-9 h-9 rounded-xl text-xs font-bold border ${
-                idx === currentIdx ? theme.accent : answers[idx] !== undefined ? "bg-emerald-500/20 text-emerald-400 border-emerald-500/40" : theme.surface
-              }`}
-            >
-              {idx + 1}
-            </button>
-          ))}
-        </div>
+      <div style={s.dots}>
+        {questions.map((_, i) => (
+          <button
+            key={i}
+            style={{
+              ...s.dot,
+              background: i === current ? "#2563eb" : answers[i] !== undefined ? "#dcfce7" : "#fff",
+              color: i === current ? "#fff" : "#0f172a",
+            }}
+            onClick={() => setCurrent(i)}
+          >
+            {i + 1}
+          </button>
+        ))}
       </div>
 
-      <div className={`border-t p-4 flex items-center justify-between gap-3 ${theme.surface}`}>
-        <button disabled={currentIdx === 0} onClick={() => setCurrentIdx((i) => i - 1)} className={`flex-1 rounded-2xl border py-3 text-sm font-medium flex items-center justify-center gap-1 disabled:opacity-40 ${theme.card}`}>
-          <ChevronLeft className="w-4 h-4" /> Prev
+      <div style={s.footer}>
+        <button style={s.secBtn} disabled={current === 0} onClick={() => setCurrent((c) => c - 1)}>
+          ‹ Prev
         </button>
-        {currentIdx < questions.length - 1 ? (
-          <button onClick={() => setCurrentIdx((i) => i + 1)} className={`flex-1 rounded-2xl py-3 text-sm font-semibold flex items-center justify-center gap-1 ${theme.accent}`}>
-            Next <ChevronRight className="w-4 h-4" />
+        {current < questions.length - 1 ? (
+          <button style={s.primaryBtn} onClick={() => setCurrent((c) => c + 1)}>
+            Next ›
           </button>
         ) : (
-          <button disabled={submitting} onClick={handleSubmit} className="flex-1 rounded-2xl py-3 text-sm font-semibold bg-emerald-600 hover:bg-emerald-500 text-white">
+          <button style={{ ...s.primaryBtn, background: "#15803d" }} disabled={submitting} onClick={handleSubmit}>
             {submitting ? "Submitting..." : "Submit Exam"}
           </button>
         )}
@@ -182,3 +235,18 @@ export default function ExamRunner({ exam, user, userProfile, theme, onExit }) {
     </div>
   );
 }
+
+const s = {
+  page: { minHeight: "100vh", background: "#f8fafc", padding: 14, maxWidth: 640, margin: "0 auto", paddingBottom: 90 },
+  topBar: { display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 },
+  iconBtn: { background: "transparent", border: "none", padding: 6 },
+  timer: { display: "flex", alignItems: "center", gap: 4, background: "#eef2ff", color: "#312e81", padding: "6px 10px", borderRadius: 99, fontWeight: 700, fontSize: 13 },
+  card: { background: "#fff", borderRadius: 16, padding: 16, border: "1px solid #e2e8f0", boxShadow: "0 2px 8px rgba(0,0,0,0.04)" },
+  bookmarkBtn: { border: "none", borderRadius: 8, padding: 8, flexShrink: 0 },
+  optBtn: { textAlign: "left", padding: "12px 14px", borderRadius: 12, border: "1.5px solid #e2e8f0", fontSize: 15, color: "#0f172a" },
+  dots: { display: "flex", flexWrap: "wrap", gap: 8, justifyContent: "center", marginTop: 16 },
+  dot: { width: 36, height: 36, borderRadius: 10, border: "1px solid #cbd5e1", fontWeight: 700 },
+  footer: { position: "fixed", bottom: 0, left: 0, right: 0, background: "#fff", borderTop: "1px solid #e2e8f0", padding: "12px 16px", display: "flex", justifyContent: "space-between", gap: 12 },
+  primaryBtn: { flex: 1, background: "#2563eb", color: "#fff", border: "none", borderRadius: 12, padding: "12px", fontWeight: 700, fontSize: 15 },
+  secBtn: { flex: 1, background: "#f1f5f9", color: "#334155", border: "none", borderRadius: 12, padding: "12px", fontWeight: 700, fontSize: 15 },
+};
