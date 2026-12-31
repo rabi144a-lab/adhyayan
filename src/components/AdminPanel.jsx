@@ -9,7 +9,7 @@ const DEFAULT_EXAM = {
   title: '', subject: 'General Studies', description: '',
   instructions: '1. Read each question carefully before selecting an option.\n2. You can navigate freely between questions before submitting.',
   duration: 15, marksPerCorrect: 2, negativeMarks: 0.5, difficulty: 'Medium',
-  accessMode: 'Public (Discoverable)', maxAttempts: 5, unlimitedAttempts: true,
+  accessMode: 'Public (Discoverable)', maxAttempts: 5, unlimitedAttempts: true, tokenReward: 10, vipCost: 20,
   randomizeQuestions: false, randomizeOptions: false, enableAnswerReview: true,
   showLeaderboard: true, featuredOnHome: false,
 };
@@ -83,7 +83,7 @@ export default function AdminPanel({ onSignOut }) {
       const slug = form.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
       const payload = {
         ...form, slug, duration: Number(form.duration) || 15, marksPerCorrect: Number(form.marksPerCorrect) || 1,
-        negativeMarks: Number(form.negativeMarks) || 0, maxAttempts: Number(form.maxAttempts) || 1,
+        negativeMarks: Number(form.negativeMarks) || 0, maxAttempts: Number(form.maxAttempts) || 1, tokenReward: Number(form.tokenReward) || 0, vipCost: Number(form.vipCost) || 0, isVip: form.accessMode.startsWith("VIP"),
         questions: questions.map(({ text, options }) => ({ text, options })),
         questionCount: questions.length, updatedAt: serverTimestamp(),
       };
@@ -176,6 +176,8 @@ export default function AdminPanel({ onSignOut }) {
               <div><label style={s.label}>Difficulty</label><select style={s.input} value={form.difficulty} onChange={(e) => setForm({ ...form, difficulty: e.target.value })}><option>Easy</option><option>Medium</option><option>Hard</option></select></div>
               <div><label style={s.label}>Access Mode</label><select style={s.input} value={form.accessMode} onChange={(e) => setForm({ ...form, accessMode: e.target.value })}><option>Public (Discoverable)</option><option>VIP (Token Unlock)</option><option>Private (Link Only)</option></select></div>
               <div><label style={s.label}>Max Attempts</label><input type="number" style={{ ...s.input, opacity: form.unlimitedAttempts ? 0.5 : 1 }} disabled={form.unlimitedAttempts} value={form.maxAttempts} onChange={(e) => setForm({ ...form, maxAttempts: e.target.value })} /></div>
+              <div><label style={s.label}>Token Reward (1st Attempt)</label><input type="number" style={s.input} value={form.tokenReward} onChange={(e) => setForm({ ...form, tokenReward: e.target.value })} /></div>
+              <div><label style={s.label}>VIP Unlock Cost (Tokens)</label><input type="number" style={s.input} value={form.vipCost} onChange={(e) => setForm({ ...form, vipCost: e.target.value })} /></div>
             </div>
             <div style={s.checkGrid}>
               {[['unlimitedAttempts', 'Unlimited Attempts'], ['randomizeQuestions', 'Randomize Questions'], ['randomizeOptions', 'Randomize Options'], ['enableAnswerReview', 'Enable Answer Review'], ['showLeaderboard', 'Show Leaderboard'], ['featuredOnHome', 'Featured on Home']].map(([k, l]) => (
