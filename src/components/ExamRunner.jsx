@@ -27,11 +27,13 @@ export default function ExamRunner({ exam, user, userProfile, theme, onExit }) {
       else wrong++;
     });
 
-    const neg = exam.negativeMark || 0;
-    const score = Number((correct - wrong * neg).toFixed(2));
-    const total = questions.length;
+    const markPerQ = Number(exam.marksPerCorrect ?? 1);
+    const neg = Number(exam.negativeMarks ?? exam.negativeMark ?? 0);
+    const score = Number((correct * markPerQ - wrong * neg).toFixed(2));
+    const total = Number((questions.length * markPerQ).toFixed(2));
+    const percentage = total > 0 ? Math.max(0, Math.min(100, (score / total) * 100)) : 0;
     const isFirstAttempt = !(userProfile?.attemptedExams || []).includes(exam.id);
-    const earnedTokens = isFirstAttempt ? (exam.tokenReward ?? 10) : 0;
+    const earnedTokens = isFirstAttempt ? Math.round(((Number(exam.tokenReward) || 0) * percentage) / 100) : 0;
 
     try {
       await addDoc(collection(db, "results"), {
@@ -39,7 +41,7 @@ export default function ExamRunner({ exam, user, userProfile, theme, onExit }) {
         userName: userProfile?.name || user.email,
         examId: exam.id,
         examTitle: exam.title,
-        score, total, correct, wrong, skipped, earnedTokens,
+        score, total, percentage: Number(percentage.toFixed(1)), correct, wrong, skipped, earnedTokens,
         createdAt: serverTimestamp(),
       });
 
