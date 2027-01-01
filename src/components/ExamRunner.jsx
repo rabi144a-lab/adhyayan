@@ -14,7 +14,7 @@ function shuffleArr(arr) {
   return a;
 }
 
-export default function ExamRunner({ exam, user, userProfile, onClose }) {
+export default function ExamRunner({ exam, user, userProfile, practiceMode = false, dark = false, onClose }) {
   const [questions] = useState(() => {
     let qs = (exam.questions || []).map((q) => {
       const opts = q.options || [];
@@ -41,7 +41,16 @@ export default function ExamRunner({ exam, user, userProfile, onClose }) {
   const [resultSummary, setResultSummary] = useState(null);
   const [savedNotesIdx, setSavedNotesIdx] = useState({});
 
+  const c = {
+    bg: dark ? "#0f172a" : "#f8fafc",
+    card: dark ? "#1e293b" : "#ffffff",
+    border: dark ? "#334155" : "#e2e8f0",
+    text: dark ? "#f8fafc" : "#0f172a",
+    muted: dark ? "#94a3b8" : "#64748b",
+  };
+
   const pickAnswer = (qIdx, optIdx) => {
+    if (practiceMode && answers[qIdx] !== undefined) return;
     setAnswers((p) => {
       const next = { ...p, [qIdx]: optIdx };
       answersRef.current = next;
@@ -50,7 +59,7 @@ export default function ExamRunner({ exam, user, userProfile, onClose }) {
   };
 
   useEffect(() => {
-    if (resultSummary) return;
+    if (resultSummary || practiceMode) return;
     const t = setInterval(() => {
       setTimeLeft((prev) => {
         if (prev <= 1) {
@@ -62,10 +71,10 @@ export default function ExamRunner({ exam, user, userProfile, onClose }) {
       });
     }, 1000);
     return () => clearInterval(t);
-  }, [resultSummary]);
+  }, [resultSummary, practiceMode]);
 
   const handleExit = () => {
-    if (resultSummary) return onClose();
+    if (resultSummary || practiceMode) return onClose();
     if (window.confirm("Are you sure you want to leave the exam? Your progress will be lost.")) {
       onClose();
     }
@@ -93,6 +102,7 @@ export default function ExamRunner({ exam, user, userProfile, onClose }) {
 
   const handleSubmit = async (force = false) => {
     if (submitting || resultSummary) return;
+    if (practiceMode) return onClose();
     const currentAnswers = answersRef.current;
 
     if (!force) {
@@ -134,6 +144,15 @@ export default function ExamRunner({ exam, user, userProfile, onClose }) {
     const isFirstAttempt = !(userProfile?.attemptedExams || []).includes(exam.id);
     const earnedTokens = isFirstAttempt ? Math.round(((Number(exam.tokenReward) || 0) * percentage) / 100) : 0;
 
+    // Calculate Daily Streak
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const yestStr = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+    const lastDate = userProfile?.lastExamDate || "";
+    let nextStreak = userProfile?.streak || 0;
+    if (lastDate !== todayStr) {
+      nextStreak = lastDate === yestStr ? nextStreak + 1 : 1;
+    }
+
     try {
       await addDoc(collection(db, "results"), {
         uid: user.uid,
@@ -155,12 +174,12 @@ export default function ExamRunner({ exam, user, userProfile, onClose }) {
         updatedAt: serverTimestamp(),
       });
 
+      const userPatch = { streak: nextStreak, lastExamDate: todayStr };
       if (isFirstAttempt) {
-        await updateDoc(doc(db, "users", user.uid), {
-          tokens: increment(earnedTokens),
-          attemptedExams: arrayUnion(exam.id),
-        });
+        userPatch.tokens = increment(earnedTokens);
+        userPatch.attemptedExams = arrayUnion(exam.id);
       }
+      await updateDoc(doc(db, "users", user.uid), userPatch);
 
       setResultSummary({ score, total, percentage: percentage.toFixed(1), correct, wrong, skipped, earnedTokens, mistakes });
     } catch (err) {
@@ -172,16 +191,16 @@ export default function ExamRunner({ exam, user, userProfile, onClose }) {
 
   if (resultSummary) {
     return (
-      <div style={s.page}>
-        <div style={s.card}>
-          <h2 style={{ margin: 0, color: "#1e1b4b" }}>Exam Completed!</h2>
-          <div style={{ fontSize: 28, fontWeight: 800, color: "#15803d", margin: "12px 0" }}>
+      <div style={{ ...s.page, background: c.bg, color: c.text }}>
+        <div style={{ ...s.card, background: c.card, borderColor: c.border }}>
+          <h2 style={{ margin: 0, color: c.text }}>Exam Completed!</h2>
+          <div style={{ fontSize: 28, fontWeight: 800, color: "#22c55e", margin: "12px 0" }}>
             {resultSummary.score} / {resultSummary.total} ({resultSummary.percentage}%)
           </div>
-          <div style={{ fontSize: 14, color: "#475569", marginBottom: 10 }}>
+          <div style={{ fontSize: 14, color: c.muted, marginBottom: 10 }}>
             Correct: {resultSummary.correct} • Wrong: {resultSummary.wrong} • Skipped: {resultSummary.skipped}
           </div>
-          <div style={{ background: "#eef2ff", color: "#312e81", padding: 10, borderRadius: 10, fontWeight: 700 }}>
+          <div style={{ background: dark ? "#312e81" : "#eef2ff", color: dark ? "#e0e7ff" : "#312e81", padding: 10, borderRadius: 10, fontWeight: 700 }}>
             Tokens Earned: +{resultSummary.earnedTokens} 🪙
           </div>
           <button style={{ ...s.primaryBtn, width: "100%", marginTop: 14 }} onClick={onClose}>
@@ -191,13 +210,13 @@ export default function ExamRunner({ exam, user, userProfile, onClose }) {
 
         {resultSummary.mistakes.length > 0 && (
           <div style={{ marginTop: 14 }}>
-            <h3 style={{ color: "#b91c1c", marginBottom: 8 }}>Review Mistakes ({resultSummary.mistakes.length})</h3>
+            <h3 style={{ color: "#ef4444", marginBottom: 8 }}>Review Mistakes ({resultSummary.mistakes.length})</h3>
             {resultSummary.mistakes.map((m, i) => (
-              <div key={i} style={{ ...s.card, marginBottom: 10 }}>
-                <div style={{ fontWeight: 700, color: "#0f172a" }}>Q{m.qNum}. {m.question}</div>
-                <div style={{ fontSize: 13, color: "#b91c1c", marginTop: 4 }}>Your Answer: {m.pickedText}</div>
-                <div style={{ fontSize: 13, color: "#15803d", fontWeight: 600 }}>Correct Answer: {m.correctText}</div>
-                {m.explanation && <div style={{ fontSize: 12, color: "#475569", marginTop: 4 }}>Reason: {m.explanation}</div>}
+              <div key={i} style={{ ...s.card, background: c.card, borderColor: c.border, marginBottom: 10 }}>
+                <div style={{ fontWeight: 700, color: c.text }}>Q{m.qNum}. {m.question}</div>
+                <div style={{ fontSize: 13, color: "#ef4444", marginTop: 4 }}>Your Answer: {m.pickedText}</div>
+                <div style={{ fontSize: 13, color: "#22c55e", fontWeight: 600 }}>Correct Answer: {m.correctText}</div>
+                {m.explanation && <div style={{ fontSize: 12, color: c.muted, marginTop: 4 }}>Reason: {m.explanation}</div>}
               </div>
             ))}
           </div>
@@ -210,21 +229,26 @@ export default function ExamRunner({ exam, user, userProfile, onClose }) {
   const qText = q.question || q.text || "";
   const mins = String(Math.floor(timeLeft / 60)).padStart(2, "0");
   const secs = String(timeLeft % 60).padStart(2, "0");
+  const pickedNow = answers[current];
 
   return (
-    <div style={s.page}>
+    <div style={{ ...s.page, background: c.bg, color: c.text }}>
       <div style={s.topBar}>
-        <button style={s.iconBtn} onClick={handleExit}><X size={22} color="#334155" /></button>
+        <button style={s.iconBtn} onClick={handleExit}><X size={22} color={c.text} /></button>
         <div style={{ textAlign: "center" }}>
-          <div style={{ fontWeight: 800, color: "#0f172a" }}>{exam.title}</div>
-          <div style={{ fontSize: 12, color: "#64748b" }}>Q {current + 1} of {questions.length}</div>
+          <div style={{ fontWeight: 800, color: c.text }}>
+            {exam.title} {practiceMode && <span style={{ fontSize: 11, color: "#10b981" }}>(Practice)</span>}
+          </div>
+          <div style={{ fontSize: 12, color: c.muted }}>Q {current + 1} of {questions.length}</div>
         </div>
-        <div style={s.timer}><Clock size={14} /> {mins}:{secs}</div>
+        <div style={{ ...s.timer, background: practiceMode ? "#dcfce7" : "#eef2ff", color: practiceMode ? "#15803d" : "#312e81" }}>
+          {practiceMode ? "Practice" : <><Clock size={14} /> {mins}:{secs}</>}
+        </div>
       </div>
 
-      <div style={s.card}>
+      <div style={{ ...s.card, background: c.card, borderColor: c.border }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8, marginBottom: 14 }}>
-          <div style={{ fontSize: 16, fontWeight: 700, color: "#0f172a" }}>{current + 1}. {qText}</div>
+          <div style={{ fontSize: 16, fontWeight: 700, color: c.text }}>{current + 1}. {qText}</div>
           <button
             style={{ ...s.bookmarkBtn, background: savedNotesIdx[current] ? "#dcfce7" : "#eef2ff" }}
             onClick={() => handleBookmark(current)}
@@ -238,27 +262,40 @@ export default function ExamRunner({ exam, user, userProfile, onClose }) {
           <img
             src={q.imageUrl}
             alt="Question visual"
-            style={{ width: "100%", maxHeight: 220, objectFit: "contain", borderRadius: 10, border: "1px solid #e2e8f0", marginBottom: 12, background: "#f8fafc" }}
+            style={{ width: "100%", maxHeight: 220, objectFit: "contain", borderRadius: 10, border: `1px solid ${c.border}`, marginBottom: 12, background: c.bg }}
           />
         )}
+
         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
           {(q.options || []).map((opt, idx) => {
-            const active = answers[current] === idx;
+            const active = pickedNow === idx;
+            let bg = c.card, bd = c.border;
+            if (practiceMode && pickedNow !== undefined) {
+              if (idx === q.correctIndex) { bg = dark ? "#064e3b" : "#dcfce7"; bd = "#22c55e"; }
+              else if (active) { bg = dark ? "#7f1d1d" : "#fee2e2"; bd = "#ef4444"; }
+            } else if (active) {
+              bg = dark ? "#312e81" : "#eef2ff"; bd = "#6366f1";
+            }
             return (
               <button
                 key={idx}
-                style={{
-                  ...s.optBtn,
-                  background: active ? "#eef2ff" : "#fff",
-                  borderColor: active ? "#4f46e5" : "#e2e8f0",
-                }}
+                style={{ ...s.optBtn, background: bg, borderColor: bd, color: c.text }}
                 onClick={() => pickAnswer(current, idx)}
               >
-                <strong style={{ color: active ? "#4f46e5" : "#334155" }}>{["A", "B", "C", "D"][idx]}.</strong> {opt}
+                <strong style={{ color: active ? "#6366f1" : c.muted }}>{["A", "B", "C", "D"][idx]}.</strong> {opt}
               </button>
             );
           })}
         </div>
+
+        {practiceMode && pickedNow !== undefined && (
+          <div style={{ marginTop: 12, padding: 10, borderRadius: 10, background: dark ? "#0f172a" : "#f1f5f9", fontSize: 13 }}>
+            <div style={{ fontWeight: 700, color: pickedNow === q.correctIndex ? "#22c55e" : "#ef4444" }}>
+              {pickedNow === q.correctIndex ? "✓ Correct!" : `✗ Correct Answer: ${["A", "B", "C", "D"][q.correctIndex]}. ${q.options?.[q.correctIndex] || ""}`}
+            </div>
+            {q.explanation && <div style={{ color: c.muted, marginTop: 4 }}>Reason: {q.explanation}</div>}
+          </div>
+        )}
       </div>
 
       <div style={s.dots}>
@@ -267,8 +304,9 @@ export default function ExamRunner({ exam, user, userProfile, onClose }) {
             key={i}
             style={{
               ...s.dot,
-              background: i === current ? "#2563eb" : answers[i] !== undefined ? "#dcfce7" : "#fff",
-              color: i === current ? "#fff" : "#0f172a",
+              background: i === current ? "#2563eb" : answers[i] !== undefined ? "#dcfce7" : c.card,
+              color: i === current ? "#fff" : answers[i] !== undefined ? "#15803d" : c.text,
+              borderColor: c.border,
             }}
             onClick={() => setCurrent(i)}
           >
@@ -277,17 +315,17 @@ export default function ExamRunner({ exam, user, userProfile, onClose }) {
         ))}
       </div>
 
-      <div style={s.footer}>
-        <button style={s.secBtn} disabled={current === 0} onClick={() => setCurrent((c) => c - 1)}>
+      <div style={{ ...s.footer, background: c.card, borderTop: `1px solid ${c.border}` }}>
+        <button style={{ ...s.secBtn, background: dark ? "#334155" : "#f1f5f9", color: c.text }} disabled={current === 0} onClick={() => setCurrent((x) => x - 1)}>
           ‹ Prev
         </button>
         {current < questions.length - 1 ? (
-          <button style={s.primaryBtn} onClick={() => setCurrent((c) => c + 1)}>
+          <button style={s.primaryBtn} onClick={() => setCurrent((x) => x + 1)}>
             Next ›
           </button>
         ) : (
           <button style={{ ...s.primaryBtn, background: "#15803d" }} disabled={submitting} onClick={() => handleSubmit(false)}>
-            {submitting ? "Submitting..." : "Submit Exam"}
+            {practiceMode ? "Finish Practice" : submitting ? "Submitting..." : "Submit Exam"}
           </button>
         )}
       </div>
@@ -296,16 +334,16 @@ export default function ExamRunner({ exam, user, userProfile, onClose }) {
 }
 
 const s = {
-  page: { minHeight: "100vh", background: "#f8fafc", padding: 14, maxWidth: 640, margin: "0 auto", paddingBottom: 90 },
+  page: { minHeight: "100vh", padding: 14, maxWidth: 640, margin: "0 auto", paddingBottom: 90 },
   topBar: { display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 },
   iconBtn: { background: "transparent", border: "none", padding: 6 },
-  timer: { display: "flex", alignItems: "center", gap: 4, background: "#eef2ff", color: "#312e81", padding: "6px 10px", borderRadius: 99, fontWeight: 700, fontSize: 13 },
-  card: { background: "#fff", borderRadius: 16, padding: 16, border: "1px solid #e2e8f0", boxShadow: "0 2px 8px rgba(0,0,0,0.04)" },
+  timer: { display: "flex", alignItems: "center", gap: 4, padding: "6px 10px", borderRadius: 99, fontWeight: 700, fontSize: 13 },
+  card: { borderRadius: 16, padding: 16, border: "1px solid", boxShadow: "0 2px 8px rgba(0,0,0,0.04)" },
   bookmarkBtn: { border: "none", borderRadius: 8, padding: 8, flexShrink: 0 },
-  optBtn: { textAlign: "left", padding: "12px 14px", borderRadius: 12, border: "1.5px solid #e2e8f0", fontSize: 15, color: "#0f172a" },
+  optBtn: { textAlign: "left", padding: "12px 14px", borderRadius: 12, border: "1.5px solid", fontSize: 15 },
   dots: { display: "flex", flexWrap: "wrap", gap: 8, justifyContent: "center", marginTop: 16 },
-  dot: { width: 36, height: 36, borderRadius: 10, border: "1px solid #cbd5e1", fontWeight: 700 },
-  footer: { position: "fixed", bottom: 0, left: 0, right: 0, background: "#fff", borderTop: "1px solid #e2e8f0", padding: "12px 16px", display: "flex", justifyContent: "space-between", gap: 12 },
+  dot: { width: 36, height: 36, borderRadius: 10, border: "1px solid", fontWeight: 700 },
+  footer: { position: "fixed", bottom: 0, left: 0, right: 0, padding: "12px 16px", display: "flex", justifyContent: "space-between", gap: 12 },
   primaryBtn: { flex: 1, background: "#2563eb", color: "#fff", border: "none", borderRadius: 12, padding: "12px", fontWeight: 700, fontSize: 15 },
-  secBtn: { flex: 1, background: "#f1f5f9", color: "#334155", border: "none", borderRadius: 12, padding: "12px", fontWeight: 700, fontSize: 15 },
+  secBtn: { flex: 1, border: "none", borderRadius: 12, padding: "12px", fontWeight: 700, fontSize: 15 },
 };

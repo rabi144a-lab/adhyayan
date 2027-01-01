@@ -29,9 +29,9 @@ const EMPTY_Q = () => ({
   imageUrl: '',
 });
 
-export default function AdminPanel({ onSignOut }) {
+export default function AdminPanel({ onSignOut, dark = false }) {
   const [section, setSection] = useState('menu');
-  const [examMenuOpen, setExamMenuOpen] = useState(true);
+  const [examMenuOpen, setExamMenuOpen] = useState(false);
   const [exams, setExams] = useState([]);
   const [students, setStudents] = useState([]);
   const [results, setResults] = useState([]);
@@ -39,6 +39,7 @@ export default function AdminPanel({ onSignOut }) {
   const [showLeaderboard, setShowLeaderboard] = useState(true);
   const [lbExamId, setLbExamId] = useState('all');
   const [lbPublishAt, setLbPublishAt] = useState('');
+  const [lbRemoveAt, setLbRemoveAt] = useState('');
   const [expandedResult, setExpandedResult] = useState(null);
 
   const [editingId, setEditingId] = useState(null);
@@ -76,6 +77,7 @@ export default function AdminPanel({ onSignOut }) {
         setShowLeaderboard(d.visible !== false);
         setLbExamId(d.activeExamId || 'all');
         setLbPublishAt(d.publishAt || '');
+        setLbRemoveAt(d.removeAt || '');
       }
     } catch (e) {
       console.error(e);
@@ -255,10 +257,11 @@ export default function AdminPanel({ onSignOut }) {
   };
 
   const saveLbConfig = async (patch = {}) => {
-    const next = { visible: showLeaderboard, activeExamId: lbExamId, publishAt: lbPublishAt, ...patch };
+    const next = { visible: showLeaderboard, activeExamId: lbExamId, publishAt: lbPublishAt, removeAt: lbRemoveAt, ...patch };
     setShowLeaderboard(next.visible);
     setLbExamId(next.activeExamId);
     setLbPublishAt(next.publishAt);
+    setLbRemoveAt(next.removeAt);
     await setDoc(doc(db, 'settings', 'leaderboard'), { ...next, updatedAt: serverTimestamp() }, { merge: true });
     alert('Leaderboard settings saved!');
   };
@@ -280,7 +283,7 @@ export default function AdminPanel({ onSignOut }) {
   };
 
   return (
-    <div style={s.page}>
+    <div style={{ ...s.page, background: dark ? "#0f172a" : "#f8fafc", filter: dark ? "invert(0.92) hue-rotate(180deg)" : "none" }}>
       <div style={s.header}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           {section !== 'menu' && (
@@ -299,6 +302,7 @@ export default function AdminPanel({ onSignOut }) {
       </div>
 
       {section === 'menu' && (
+        <div style={s.list}>
         <div style={s.menuCard}>
           <button style={s.menuItem} onClick={() => setSection('students')}>
             <span>› Students</span>
@@ -326,6 +330,35 @@ export default function AdminPanel({ onSignOut }) {
               </button>
             </div>
           )}
+        </div>
+
+        {/* STUDENT PROGRESSION BARS */}
+        <div style={s.card}>
+          <div style={{ fontWeight: 800, color: "#1e1b4b", fontSize: 15, marginBottom: 10 }}>
+            Student Progression
+          </div>
+          {students.length === 0 ? (
+            <div style={{ fontSize: 12, color: "#64748b" }}>No students registered yet.</div>
+          ) : (
+            students.slice(0, 8).map((st) => {
+              const sRes = results.filter((r) => r.uid === st.id);
+              const avg = sRes.length
+                ? Math.round(sRes.reduce((sum, r) => sum + (Number(r.percentage) || (r.total ? (r.score / r.total) * 100 : 0)), 0) / sRes.length)
+                : 0;
+              return (
+                <div key={st.id} style={{ marginBottom: 10 }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, fontWeight: 700, color: "#334155", marginBottom: 4 }}>
+                    <span>{st.name || st.email} ({sRes.length} exams)</span>
+                    <span style={{ color: avg >= 60 ? "#15803d" : "#d97706" }}>{avg}%</span>
+                  </div>
+                  <div style={{ height: 10, background: "#e2e8f0", borderRadius: 99, overflow: "hidden" }}>
+                    <div style={{ width: `${Math.max(4, Math.min(100, avg))}%`, height: "100%", background: avg >= 60 ? "#22c55e" : "#f59e0b", borderRadius: 99 }} />
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
         </div>
       )}
 
@@ -404,8 +437,16 @@ export default function AdminPanel({ onSignOut }) {
               <option value="all">All Exams</option>
               {exams.map((ex) => <option key={ex.id} value={ex.id}>{ex.title}</option>)}
             </select>
-            <label style={s.label}>Publish Time (Optional)</label>
-            <input type="datetime-local" style={s.input} value={lbPublishAt} onChange={(e) => setLbPublishAt(e.target.value)} />
+            <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 4 }}>
+              <div>
+                <label style={s.label}>Publish Date & Time (Optional)</label>
+                <input type="datetime-local" style={{ ...s.input, maxWidth: "100%", minWidth: 0 }} value={lbPublishAt} onChange={(e) => setLbPublishAt(e.target.value)} />
+              </div>
+              <div>
+                <label style={s.label}>Removal Date & Time (Optional)</label>
+                <input type="datetime-local" style={{ ...s.input, maxWidth: "100%", minWidth: 0 }} value={lbRemoveAt} onChange={(e) => setLbRemoveAt(e.target.value)} />
+              </div>
+            </div>
             <button style={{ ...s.primaryBtn, width: '100%', marginTop: 4 }} onClick={() => saveLbConfig()}>
               Save Leaderboard Settings
             </button>
