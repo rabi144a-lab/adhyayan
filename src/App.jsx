@@ -88,7 +88,7 @@ export default function App() {
   }, [user]);
 
   if (!authReady) return <div style={{ padding: 40, textAlign: "center", color: "#4f46e5" }}>Loading Adhyayan...</div>;
-  if (!user) return <AuthScreen />;
+  if (!user) return <AuthScreen theme={theme} />;
 
   if (activeExam) {
     return (
