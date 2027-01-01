@@ -398,11 +398,14 @@ export default function App() {
                 <button style={{ ...st.segBtn, background: profileTab === "history" ? "#4f46e5" : c.card, color: profileTab === "history" ? "#fff" : c.muted, borderColor: c.border }} onClick={() => setProfileTab("history")}>
                   Scores ({results.length})
                 </button>
+                <button style={{ ...st.segBtn, background: profileTab === "practice" ? "#059669" : c.card, color: profileTab === "practice" ? "#fff" : c.muted, borderColor: c.border }} onClick={() => setProfileTab("practice")}>
+                  Practice
+                </button>
                 <button style={{ ...st.segBtn, background: profileTab === "notes" ? "#4f46e5" : c.card, color: profileTab === "notes" ? "#fff" : c.muted, borderColor: c.border }} onClick={() => setProfileTab("notes")}>
                   Notes ({myNotes.length})
                 </button>
                 <button style={{ ...st.segBtn, background: profileTab === "details" ? "#4f46e5" : c.card, color: profileTab === "details" ? "#fff" : c.muted, borderColor: c.border }} onClick={() => setProfileTab("details")}>
-                  My Details
+                  Details
                 </button>
               </div>
 
@@ -694,7 +697,7 @@ const st = {
   statBox: { background: "rgba(255,255,255,0.14)", borderRadius: 10, padding: "10px 6px", textAlign: "center" },
   statNum: { fontSize: 18, fontWeight: 800 },
   statLbl: { fontSize: 11, opacity: 0.85 },
-  segRow3: { display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 6 },
+  segRow3: { display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1fr", gap: 5 },
   segBtn: { padding: "9px 6px", borderRadius: 10, border: "1px solid", fontWeight: 700, fontSize: 12 },
   fieldLabel: { display: "block", fontSize: 12, fontWeight: 700, marginBottom: 4 },
   codeBar: { display: "flex", alignItems: "center", gap: 8, padding: "8px 10px", borderRadius: 12, border: "1px solid" },
