@@ -7,6 +7,7 @@ import { signOut } from 'firebase/auth';
 
 const DEFAULT_EXAM = {
   title: '',
+  subject: 'English',
   isVip: false,
   vipCost: 20,
   tokenReward: 10,
@@ -14,6 +15,10 @@ const DEFAULT_EXAM = {
   marksPerCorrect: 1,
   negativeMarks: 0.25,
   maxAttempts: 1,
+  shuffleQuestions: false,
+  shuffleOptions: false,
+  startTime: '',
+  endTime: '',
 };
 
 const EMPTY_Q = () => ({
@@ -24,15 +29,15 @@ const EMPTY_Q = () => ({
 });
 
 export default function AdminPanel({ onSignOut }) {
-  const [section, setSection] = useState('menu'); // menu | students | results | leaderboard | viewExams | createExam
+  const [section, setSection] = useState('menu');
   const [examMenuOpen, setExamMenuOpen] = useState(true);
   const [exams, setExams] = useState([]);
   const [students, setStudents] = useState([]);
   const [results, setResults] = useState([]);
   const [leaderboard, setLeaderboard] = useState([]);
   const [showLeaderboard, setShowLeaderboard] = useState(true);
-  const [lbExamId, setLbExamId] = useState("all");
-  const [lbPublishAt, setLbPublishAt] = useState("");
+  const [lbExamId, setLbExamId] = useState('all');
+  const [lbPublishAt, setLbPublishAt] = useState('');
   const [expandedResult, setExpandedResult] = useState(null);
 
   const [editingId, setEditingId] = useState(null);
@@ -44,11 +49,12 @@ export default function AdminPanel({ onSignOut }) {
 
   const loadData = async () => {
     try {
+      const safeGet = (col) => getDocs(collection(db, col)).catch(() => ({ docs: [] }));
       const [exSnap, usSnap, reSnap, lbSnap] = await Promise.all([
-        getDocs(collection(db, 'exams')),
-        getDocs(collection(db, 'users')),
-        getDocs(collection(db, 'results')),
-        getDocs(collection(db, 'leaderboard')),
+        safeGet('exams'),
+        safeGet('users'),
+        safeGet('results'),
+        safeGet('leaderboard'),
       ]);
       setExams(exSnap.docs.map((d) => ({ id: d.id, ...d.data() })));
       setStudents(usSnap.docs.map((d) => ({ id: d.id, ...d.data() })));
@@ -63,8 +69,13 @@ export default function AdminPanel({ onSignOut }) {
           .map((d) => ({ id: d.id, ...d.data() }))
           .sort((a, b) => (Number(b.score) || 0) - (Number(a.score) || 0))
       );
-      const setSnap = await getDoc(doc(db, 'settings', 'leaderboard'));
-      if (setSnap.exists()) { const d = setSnap.data(); setShowLeaderboard(d.visible !== false); setLbExamId(d.activeExamId || "all"); setLbPublishAt(d.publishAt || ""); }
+      const setSnap = await getDoc(doc(db, 'settings', 'leaderboard')).catch(() => null);
+      if (setSnap && setSnap.exists()) {
+        const d = setSnap.data();
+        setShowLeaderboard(d.visible !== false);
+        setLbExamId(d.activeExamId || 'all');
+        setLbPublishAt(d.publishAt || '');
+      }
     } catch (e) {
       console.error(e);
     }
@@ -89,6 +100,8 @@ export default function AdminPanel({ onSignOut }) {
     setEditingId(ex.id);
     setForm({
       title: ex.title || '',
+      subject: ex.subject || 'General',
+      code: ex.code || '',
       isVip: Boolean(ex.isVip || ex.accessMode?.startsWith('VIP')),
       vipCost: ex.vipCost ?? 20,
       tokenReward: ex.tokenReward ?? 10,
@@ -96,6 +109,10 @@ export default function AdminPanel({ onSignOut }) {
       marksPerCorrect: ex.marksPerCorrect ?? 1,
       negativeMarks: ex.negativeMarks ?? ex.negativeMark ?? 0,
       maxAttempts: ex.maxAttempts ?? 1,
+      shuffleQuestions: Boolean(ex.shuffleQuestions),
+      shuffleOptions: Boolean(ex.shuffleOptions),
+      startTime: ex.startTime || '',
+      endTime: ex.endTime || '',
     });
     let keys = [];
     try {
@@ -103,7 +120,7 @@ export default function AdminPanel({ onSignOut }) {
       if (kSnap.exists()) keys = kSnap.data().answerKeys || [];
     } catch {}
     const qs = (ex.questions || []).map((q, i) => ({
-      text: q.text || '',
+      text: q.text || q.question || '',
       options: q.options?.length === 4 ? [...q.options] : ['', '', '', ''],
       correctIndex: keys[i]?.correctIndex ?? q.correctIndex ?? 0,
       explanation: keys[i]?.explanation ?? q.explanation ?? '',
@@ -184,8 +201,9 @@ export default function AdminPanel({ onSignOut }) {
       const slug = form.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
       const payload = {
         title: form.title.trim(),
+        subject: (form.subject || 'General').trim(),
         slug,
-        code: form.code || (form.title.replace(/[^a-zA-Z0-9]/g, "").slice(0, 3).toUpperCase() || "EXM") + Math.floor(100 + Math.random() * 900),
+        code: form.code || (form.title.replace(/[^a-zA-Z0-9]/g, '').slice(0, 3).toUpperCase() || 'EXM') + Math.floor(100 + Math.random() * 900),
         isVip: Boolean(form.isVip),
         accessMode: form.isVip ? 'VIP (Token Unlock)' : 'Public (Discoverable)',
         vipCost: form.isVip ? Number(form.vipCost) || 0 : 0,
@@ -197,8 +215,12 @@ export default function AdminPanel({ onSignOut }) {
         totalMarks: Number((validQs.length * (Number(form.marksPerCorrect) || 1)).toFixed(2)),
         maxAttempts: Number(form.maxAttempts) || 0,
         unlimitedAttempts: Number(form.maxAttempts) === 0,
+        shuffleQuestions: Boolean(form.shuffleQuestions),
+        shuffleOptions: Boolean(form.shuffleOptions),
+        startTime: form.startTime || '',
+        endTime: form.endTime || '',
         questions: validQs.map(({ text, options, correctIndex, explanation }) => ({
-          text, options, correctIndex, explanation,
+          text, question: text, options, correctIndex, explanation,
         })),
         questionCount: validQs.length,
         updatedAt: serverTimestamp(),
@@ -230,24 +252,18 @@ export default function AdminPanel({ onSignOut }) {
     await loadData();
   };
 
-  const toggleLeaderboard = async () => {
-    const next = !showLeaderboard;
-    setShowLeaderboard(next);
-    await setDoc(doc(db, 'settings', 'leaderboard'), { visible: next, updatedAt: serverTimestamp() }, { merge: true });
-  };
-
   const saveLbConfig = async (patch = {}) => {
     const next = { visible: showLeaderboard, activeExamId: lbExamId, publishAt: lbPublishAt, ...patch };
     setShowLeaderboard(next.visible);
     setLbExamId(next.activeExamId);
     setLbPublishAt(next.publishAt);
-    await setDoc(doc(db, "settings", "leaderboard"), { ...next, updatedAt: serverTimestamp() }, { merge: true });
-    alert("Leaderboard settings saved!");
+    await setDoc(doc(db, 'settings', 'leaderboard'), { ...next, updatedAt: serverTimestamp() }, { merge: true });
+    alert('Leaderboard settings saved!');
   };
 
   const hideResultForAdmin = async (id) => {
-    if (!window.confirm("Hide this result from your Admin list? (Student still sees it & leaderboard is unchanged)")) return;
-    await updateDoc(doc(db, "results", id), { hiddenFromAdmin: true });
+    if (!window.confirm('Hide this result from your Admin list? (Student still sees it & leaderboard is unchanged)')) return;
+    await updateDoc(doc(db, 'results', id), { hiddenFromAdmin: true });
     setResults((prev) => prev.filter((r) => r.id !== id));
   };
 
@@ -280,7 +296,6 @@ export default function AdminPanel({ onSignOut }) {
         <button style={s.logoutBtn} onClick={handleLogout}>Sign Out</button>
       </div>
 
-      {/* MAIN ADMIN MENU */}
       {section === 'menu' && (
         <div style={s.menuCard}>
           <button style={s.menuItem} onClick={() => setSection('students')}>
@@ -295,12 +310,10 @@ export default function AdminPanel({ onSignOut }) {
             <span>› Leaderboard</span>
             <span style={s.badge}>{showLeaderboard ? 'Visible' : 'Hidden'}</span>
           </button>
-
           <button style={s.menuItem} onClick={() => setExamMenuOpen(!examMenuOpen)}>
             <span>› Exam</span>
             <span style={{ color: '#4f46e5', fontWeight: 700 }}>{examMenuOpen ? '▾' : '▸'}</span>
           </button>
-
           {examMenuOpen && (
             <div style={s.subMenu}>
               <button style={s.subItem} onClick={() => setSection('viewExams')}>
@@ -314,7 +327,6 @@ export default function AdminPanel({ onSignOut }) {
         </div>
       )}
 
-      {/* STUDENTS */}
       {section === 'students' && (
         <div style={s.list}>
           {students.length === 0 && <p style={s.empty}>No students yet.</p>}
@@ -330,36 +342,35 @@ export default function AdminPanel({ onSignOut }) {
         </div>
       )}
 
-      {/* RESULTS */}
       {section === 'results' && (
         <div style={s.list}>
           {results.length === 0 && <p style={s.empty}>No exam results yet.</p>}
           {results.map((r) => (
             <div key={r.id} style={s.card}>
-              <div style={{ display: "flex", justifyContent: "space-between" }}>
-                <strong style={{ color: "#1e1b4b" }}>{r.userName || "Student"}</strong>
-                <strong style={{ color: "#15803d" }}>{r.score} / {r.total}</strong>
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <strong style={{ color: '#1e1b4b' }}>{r.userName || 'Student'}</strong>
+                <strong style={{ color: '#15803d' }}>{r.score} / {r.total}</strong>
               </div>
-              <div style={{ fontSize: 13, color: "#475569", marginTop: 2 }}>{r.examTitle}</div>
-              <div style={{ fontSize: 12, color: "#64748b", marginTop: 4 }}>
+              <div style={{ fontSize: 13, color: '#475569', marginTop: 2 }}>{r.examTitle}</div>
+              <div style={{ fontSize: 12, color: '#64748b', marginTop: 4 }}>
                 Correct: {r.correct} | Wrong: {r.wrong} | Tokens: +{r.earnedTokens ?? 0}
               </div>
-              <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+              <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
                 <button style={s.secondaryBtn} onClick={() => setExpandedResult(expandedResult === r.id ? null : r.id)}>
-                  {expandedResult === r.id ? "Hide Mistakes" : `Mistakes (${r.mistakes?.length || 0})`}
+                  {expandedResult === r.id ? 'Hide Mistakes' : `Mistakes (${r.mistakes?.length || 0})`}
                 </button>
                 <button style={s.dangerBtn} onClick={() => hideResultForAdmin(r.id)}>Delete (Admin Only)</button>
               </div>
               {expandedResult === r.id && (
-                <div style={{ marginTop: 10, borderTop: "1px solid #e2e8f0", paddingTop: 8 }}>
+                <div style={{ marginTop: 10, borderTop: '1px solid #e2e8f0', paddingTop: 8 }}>
                   {(!r.mistakes || r.mistakes.length === 0) ? (
-                    <div style={{ fontSize: 12, color: "#15803d" }}>No mistakes recorded!</div>
+                    <div style={{ fontSize: 12, color: '#15803d' }}>No mistakes recorded!</div>
                   ) : (
                     r.mistakes.map((m, idx) => (
-                      <div key={idx} style={{ fontSize: 12, marginBottom: 8, background: "#fef2f2", padding: 8, borderRadius: 8 }}>
-                        <div style={{ fontWeight: 700, color: "#0f172a" }}>Q{m.qNum}. {m.question}</div>
-                        <div style={{ color: "#b91c1c" }}>Picked: {m.pickedText}</div>
-                        <div style={{ color: "#15803d", fontWeight: 600 }}>Correct: {m.correctText}</div>
+                      <div key={idx} style={{ fontSize: 12, marginBottom: 8, background: '#fef2f2', padding: 8, borderRadius: 8 }}>
+                        <div style={{ fontWeight: 700, color: '#0f172a' }}>Q{m.qNum}. {m.question}</div>
+                        <div style={{ color: '#b91c1c' }}>Picked: {m.pickedText}</div>
+                        <div style={{ color: '#15803d', fontWeight: 600 }}>Correct: {m.correctText}</div>
                       </div>
                     ))
                   )}
@@ -370,14 +381,13 @@ export default function AdminPanel({ onSignOut }) {
         </div>
       )}
 
-      {/* LEADERBOARD */}
       {section === 'leaderboard' && (
         <div style={s.list}>
           <div style={s.card}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
-              <span style={{ fontWeight: 700, color: "#1e1b4b" }}>Status: {showLeaderboard ? "Shown" : "Hidden"}</span>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+              <span style={{ fontWeight: 700, color: '#1e1b4b' }}>Status: {showLeaderboard ? 'Shown' : 'Hidden'}</span>
               <button style={showLeaderboard ? s.secondaryBtn : s.primaryBtn} onClick={() => saveLbConfig({ visible: !showLeaderboard })}>
-                {showLeaderboard ? "Hide" : "Show"}
+                {showLeaderboard ? 'Hide' : 'Show'}
               </button>
             </div>
             <label style={s.label}>Show Results For Exam</label>
@@ -387,7 +397,7 @@ export default function AdminPanel({ onSignOut }) {
             </select>
             <label style={s.label}>Publish Time (Optional)</label>
             <input type="datetime-local" style={s.input} value={lbPublishAt} onChange={(e) => setLbPublishAt(e.target.value)} />
-            <button style={{ ...s.primaryBtn, width: "100%", marginTop: 4 }} onClick={() => saveLbConfig()}>
+            <button style={{ ...s.primaryBtn, width: '100%', marginTop: 4 }} onClick={() => saveLbConfig()}>
               Save Leaderboard Settings
             </button>
           </div>
@@ -404,7 +414,6 @@ export default function AdminPanel({ onSignOut }) {
         </div>
       )}
 
-      {/* VIEW EXAMS */}
       {section === 'viewExams' && (
         <div style={s.list}>
           <button style={s.primaryBtn} onClick={startNewExam}>+ Create New Exam</button>
@@ -418,7 +427,7 @@ export default function AdminPanel({ onSignOut }) {
                 </span>
               </div>
               <div style={{ fontSize: 13, color: '#64748b', marginTop: 6 }}>
-                {ex.questionCount || ex.questions?.length || 0} Qs • {ex.duration} min • Max Reward: {ex.tokenReward ?? 0}🪙
+                {ex.subject || 'General'} • {ex.questionCount || ex.questions?.length || 0} Qs • {ex.duration} min • Max: {ex.tokenReward ?? 0}🪙
               </div>
               <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
                 <button style={s.secondaryBtn} onClick={() => startEditExam(ex)}>Edit</button>
@@ -429,35 +438,22 @@ export default function AdminPanel({ onSignOut }) {
         </div>
       )}
 
-      {/* CREATE / EDIT EXAM */}
       {section === 'createExam' && (
         <div style={s.list}>
           <div style={s.card}>
             <label style={s.label}>Exam Name</label>
-            <input
-              style={s.input}
-              placeholder="Enter exam name..."
-              value={form.title}
-              onChange={(e) => setForm({ ...form, title: e.target.value })}
-            />
+            <input style={s.input} placeholder="Enter exam name..." value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
+
+            <label style={s.label}>Subject / Class Tag</label>
+            <input style={s.input} placeholder="e.g., English, History, Class 8..." value={form.subject} onChange={(e) => setForm({ ...form, subject: e.target.value })} />
 
             <div style={s.radioRow}>
               <label style={{ ...s.radioPill, ...(form.isVip ? s.radioVipActive : {}) }}>
-                <input
-                  type="radio"
-                  name="examType"
-                  checked={form.isVip}
-                  onChange={() => setForm({ ...form, isVip: true })}
-                />
+                <input type="radio" name="examType" checked={form.isVip} onChange={() => setForm({ ...form, isVip: true })} />
                 <span>VIP</span>
               </label>
               <label style={{ ...s.radioPill, ...(!form.isVip ? s.radioNormalActive : {}) }}>
-                <input
-                  type="radio"
-                  name="examType"
-                  checked={!form.isVip}
-                  onChange={() => setForm({ ...form, isVip: false })}
-                />
+                <input type="radio" name="examType" checked={!form.isVip} onChange={() => setForm({ ...form, isVip: false })} />
                 <span>Normal</span>
               </label>
             </div>
@@ -465,24 +461,14 @@ export default function AdminPanel({ onSignOut }) {
             {form.isVip && (
               <div style={{ marginTop: 10 }}>
                 <label style={s.label}>VIP Unlock Cost (Tokens)</label>
-                <input
-                  type="number"
-                  style={s.input}
-                  value={form.vipCost}
-                  onChange={(e) => setForm({ ...form, vipCost: e.target.value })}
-                />
+                <input type="number" style={s.input} value={form.vipCost} onChange={(e) => setForm({ ...form, vipCost: e.target.value })} />
               </div>
             )}
 
             <div style={s.grid2}>
               <div>
                 <label style={s.label}>Time (Min)</label>
-                <input
-                  type="number"
-                  style={s.input}
-                  value={form.duration}
-                  onChange={(e) => setForm({ ...form, duration: e.target.value })}
-                />
+                <input type="number" style={s.input} value={form.duration} onChange={(e) => setForm({ ...form, duration: e.target.value })} />
               </div>
               <div>
                 <label style={s.label}>Total Mark (Auto)</label>
@@ -490,46 +476,45 @@ export default function AdminPanel({ onSignOut }) {
               </div>
               <div>
                 <label style={s.label}>Mark Per Q</label>
-                <input
-                  type="number"
-                  step="0.5"
-                  style={s.input}
-                  value={form.marksPerCorrect}
-                  onChange={(e) => setForm({ ...form, marksPerCorrect: e.target.value })}
-                />
+                <input type="number" step="0.5" style={s.input} value={form.marksPerCorrect} onChange={(e) => setForm({ ...form, marksPerCorrect: e.target.value })} />
               </div>
               <div>
                 <label style={s.label}>Negative</label>
-                <input
-                  type="number"
-                  step="0.25"
-                  style={s.input}
-                  value={form.negativeMarks}
-                  onChange={(e) => setForm({ ...form, negativeMarks: e.target.value })}
-                />
+                <input type="number" step="0.25" style={s.input} value={form.negativeMarks} onChange={(e) => setForm({ ...form, negativeMarks: e.target.value })} />
               </div>
               <div>
                 <label style={s.label}>Attempt Time (0=∞)</label>
-                <input
-                  type="number"
-                  style={s.input}
-                  value={form.maxAttempts}
-                  onChange={(e) => setForm({ ...form, maxAttempts: e.target.value })}
-                />
+                <input type="number" style={s.input} value={form.maxAttempts} onChange={(e) => setForm({ ...form, maxAttempts: e.target.value })} />
               </div>
               <div>
                 <label style={s.label}>Give Token (1st %)</label>
-                <input
-                  type="number"
-                  style={s.input}
-                  value={form.tokenReward}
-                  onChange={(e) => setForm({ ...form, tokenReward: e.target.value })}
-                />
+                <input type="number" style={s.input} value={form.tokenReward} onChange={(e) => setForm({ ...form, tokenReward: e.target.value })} />
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 10, paddingTop: 10, borderTop: '1px solid #e2e8f0' }}>
+              <label style={s.checkRow}>
+                <input type="checkbox" checked={form.shuffleQuestions} onChange={(e) => setForm({ ...form, shuffleQuestions: e.target.checked })} />
+                <span>Shuffle Questions Order (Anti-Cheat)</span>
+              </label>
+              <label style={s.checkRow}>
+                <input type="checkbox" checked={form.shuffleOptions} onChange={(e) => setForm({ ...form, shuffleOptions: e.target.checked })} />
+                <span>Shuffle A/B/C/D Options (Anti-Cheat)</span>
+              </label>
+            </div>
+
+            <div style={s.grid2}>
+              <div>
+                <label style={s.label}>Start Time (Optional)</label>
+                <input type="datetime-local" style={s.input} value={form.startTime} onChange={(e) => setForm({ ...form, startTime: e.target.value })} />
+              </div>
+              <div>
+                <label style={s.label}>End Time (Optional)</label>
+                <input type="datetime-local" style={s.input} value={form.endTime} onChange={(e) => setForm({ ...form, endTime: e.target.value })} />
               </div>
             </div>
           </div>
 
-          {/* BULK QUES PASTE BOX */}
           <button style={s.bulkBtn} onClick={() => setBulkOpen(!bulkOpen)}>
             Bulk Ques {bulkOpen ? '↑' : '↓'}
           </button>
@@ -552,7 +537,6 @@ export default function AdminPanel({ onSignOut }) {
             </div>
           )}
 
-          {/* ADD QUESTION LIST */}
           <div style={{ fontWeight: 700, color: '#1e1b4b', fontSize: 16, marginTop: 4 }}>
             Add Question ({questions.length})
           </div>
@@ -562,21 +546,12 @@ export default function AdminPanel({ onSignOut }) {
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
                 <strong style={{ color: '#312e81' }}>{qIdx + 1}.</strong>
                 {questions.length > 1 && (
-                  <button
-                    style={s.dangerBtn}
-                    onClick={() => setQuestions((prev) => prev.filter((_, i) => i !== qIdx))}
-                  >
+                  <button style={s.dangerBtn} onClick={() => setQuestions((prev) => prev.filter((_, i) => i !== qIdx))}>
                     Remove
                   </button>
                 )}
               </div>
-              <input
-                style={s.input}
-                placeholder={`Question ${qIdx + 1}...`}
-                value={q.text}
-                onChange={(e) => updateQ(qIdx, { text: e.target.value })}
-              />
-
+              <input style={s.input} placeholder={`Question ${qIdx + 1}...`} value={q.text} onChange={(e) => updateQ(qIdx, { text: e.target.value })} />
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 10 }}>
                 {['A', 'B', 'C', 'D'].map((letter, optIdx) => (
                   <div key={letter} style={s.optRow}>
@@ -587,9 +562,7 @@ export default function AdminPanel({ onSignOut }) {
                       onChange={() => updateQ(qIdx, { correctIndex: optIdx })}
                       style={{ width: 18, height: 18, accentColor: '#15803d' }}
                     />
-                    <strong style={{ width: 18, color: q.correctIndex === optIdx ? '#15803d' : '#475569' }}>
-                      {letter}
-                    </strong>
+                    <strong style={{ width: 18, color: q.correctIndex === optIdx ? '#15803d' : '#475569' }}>{letter}</strong>
                     <input
                       style={{ ...s.input, marginBottom: 0, flex: 1 }}
                       placeholder={`Option ${letter}`}
@@ -599,15 +572,9 @@ export default function AdminPanel({ onSignOut }) {
                   </div>
                 ))}
               </div>
-
               <div style={{ marginTop: 10 }}>
                 <label style={s.label}>Reason:</label>
-                <input
-                  style={s.input}
-                  placeholder="Optional explanation..."
-                  value={q.explanation}
-                  onChange={(e) => updateQ(qIdx, { explanation: e.target.value })}
-                />
+                <input style={s.input} placeholder="Optional explanation..." value={q.explanation} onChange={(e) => updateQ(qIdx, { explanation: e.target.value })} />
               </div>
             </div>
           ))}
@@ -646,6 +613,7 @@ const s = {
   radioVipActive: { background: '#fef3c7', borderColor: '#f59e0b', color: '#92400e' },
   radioNormalActive: { background: '#e0e7ff', borderColor: '#4f46e5', color: '#312e81' },
   grid2: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginTop: 10 },
+  checkRow: { display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 600, color: '#334155' },
   bulkBtn: { background: '#312e81', color: '#fff', border: 'none', borderRadius: 10, padding: '12px', fontWeight: 700, fontSize: 15 },
   optRow: { display: 'flex', alignItems: 'center', gap: 8 },
   primaryBtn: { background: '#15803d', color: '#fff', border: 'none', borderRadius: 10, padding: '10px 14px', fontWeight: 700, fontSize: 14 },

@@ -1,18 +1,53 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { db } from "../firebase";
 import {
   collection, addDoc, doc, setDoc, updateDoc, increment, arrayUnion, serverTimestamp
 } from "firebase/firestore";
 import { Bookmark, X, Clock } from "lucide-react";
 
+function shuffleArr(arr) {
+  const a = [...arr];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
 export default function ExamRunner({ exam, user, userProfile, onClose }) {
-  const questions = exam.questions || [];
+  const [questions] = useState(() => {
+    let qs = (exam.questions || []).map((q) => {
+      const opts = q.options || [];
+      if (exam.shuffleOptions && opts.length > 1) {
+        const tagged = opts.map((text, idx) => ({ text, isCorrect: idx === q.correctIndex }));
+        const mixed = shuffleArr(tagged);
+        return {
+          ...q,
+          options: mixed.map((m) => m.text),
+          correctIndex: mixed.findIndex((m) => m.isCorrect),
+        };
+      }
+      return q;
+    });
+    if (exam.shuffleQuestions && qs.length > 1) qs = shuffleArr(qs);
+    return qs;
+  });
+
   const [current, setCurrent] = useState(0);
   const [answers, setAnswers] = useState({});
+  const answersRef = useRef({});
   const [timeLeft, setTimeLeft] = useState((Number(exam.duration) || 15) * 60);
   const [submitting, setSubmitting] = useState(false);
   const [resultSummary, setResultSummary] = useState(null);
   const [savedNotesIdx, setSavedNotesIdx] = useState({});
+
+  const pickAnswer = (qIdx, optIdx) => {
+    setAnswers((p) => {
+      const next = { ...p, [qIdx]: optIdx };
+      answersRef.current = next;
+      return next;
+    });
+  };
 
   useEffect(() => {
     if (resultSummary) return;
@@ -20,7 +55,7 @@ export default function ExamRunner({ exam, user, userProfile, onClose }) {
       setTimeLeft((prev) => {
         if (prev <= 1) {
           clearInterval(t);
-          handleSubmit();
+          handleSubmit(true);
           return 0;
         }
         return prev - 1;
@@ -28,6 +63,13 @@ export default function ExamRunner({ exam, user, userProfile, onClose }) {
     }, 1000);
     return () => clearInterval(t);
   }, [resultSummary]);
+
+  const handleExit = () => {
+    if (resultSummary) return onClose();
+    if (window.confirm("Are you sure you want to leave the exam? Your progress will be lost.")) {
+      onClose();
+    }
+  };
 
   const handleBookmark = async (qIdx) => {
     const q = questions[qIdx];
@@ -49,15 +91,25 @@ export default function ExamRunner({ exam, user, userProfile, onClose }) {
     }
   };
 
-  const handleSubmit = async () => {
+  const handleSubmit = async (force = false) => {
     if (submitting || resultSummary) return;
+    const currentAnswers = answersRef.current;
+
+    if (!force) {
+      const unanswered = questions.length - Object.keys(currentAnswers).length;
+      const msg = unanswered > 0
+        ? `You still have ${unanswered} unanswered question(s). Submit anyway?`
+        : "Submit your exam now?";
+      if (!window.confirm(msg)) return;
+    }
+
     setSubmitting(true);
 
     let correct = 0, wrong = 0, skipped = 0;
     const mistakes = [];
 
     questions.forEach((q, idx) => {
-      const picked = answers[idx];
+      const picked = currentAnswers[idx];
       if (picked === undefined) {
         skipped++;
       } else if (picked === q.correctIndex) {
@@ -162,7 +214,7 @@ export default function ExamRunner({ exam, user, userProfile, onClose }) {
   return (
     <div style={s.page}>
       <div style={s.topBar}>
-        <button style={s.iconBtn} onClick={onClose}><X size={22} color="#334155" /></button>
+        <button style={s.iconBtn} onClick={handleExit}><X size={22} color="#334155" /></button>
         <div style={{ textAlign: "center" }}>
           <div style={{ fontWeight: 800, color: "#0f172a" }}>{exam.title}</div>
           <div style={{ fontSize: 12, color: "#64748b" }}>Q {current + 1} of {questions.length}</div>
@@ -193,7 +245,7 @@ export default function ExamRunner({ exam, user, userProfile, onClose }) {
                   background: active ? "#eef2ff" : "#fff",
                   borderColor: active ? "#4f46e5" : "#e2e8f0",
                 }}
-                onClick={() => setAnswers((p) => ({ ...p, [current]: idx }))}
+                onClick={() => pickAnswer(current, idx)}
               >
                 <strong style={{ color: active ? "#4f46e5" : "#334155" }}>{["A", "B", "C", "D"][idx]}.</strong> {opt}
               </button>
@@ -227,7 +279,7 @@ export default function ExamRunner({ exam, user, userProfile, onClose }) {
             Next ›
           </button>
         ) : (
-          <button style={{ ...s.primaryBtn, background: "#15803d" }} disabled={submitting} onClick={handleSubmit}>
+          <button style={{ ...s.primaryBtn, background: "#15803d" }} disabled={submitting} onClick={() => handleSubmit(false)}>
             {submitting ? "Submitting..." : "Submit Exam"}
           </button>
         )}

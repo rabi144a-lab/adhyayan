@@ -9,7 +9,7 @@ import AuthScreen from "./components/AuthScreen";
 import ExamRunner from "./components/ExamRunner";
 import AdminPanel from "./components/AdminPanel";
 import {
-  BookOpen, Trophy, Bell, User, ShieldCheck, Coins, Lock, Crown, LogOut, Play, Share2, Bookmark, Trash2, Plus, KeyRound
+  BookOpen, Trophy, Bell, User, ShieldCheck, Coins, Lock, Crown, LogOut, Play, Share2, Trash2, Plus, KeyRound, Clock
 } from "lucide-react";
 
 const ADMIN_EMAIL = "rabi144a@gmail.com";
@@ -25,13 +25,13 @@ export default function App() {
   const [leaderboard, setLeaderboard] = useState([]);
   const [notices, setNotices] = useState([]);
 
-  const [tab, setTab] = useState("exams"); // home (admin/profile) | exams | leaderboard | notice
+  const [tab, setTab] = useState("exams");
   const [activeExam, setActiveExam] = useState(null);
-  const [examFilter, setExamFilter] = useState("all"); // all | normal | vip | completed
+  const [examFilter, setExamFilter] = useState("all");
+  const [subjectFilter, setSubjectFilter] = useState("All");
   const [joinCode, setJoinCode] = useState("");
-  const [profileTab, setProfileTab] = useState("history"); // history | notes
+  const [profileTab, setProfileTab] = useState("history");
 
-  // Notice composer (Admin only)
   const [noticeTitle, setNoticeTitle] = useState("");
   const [noticeBody, setNoticeBody] = useState("");
   const [postingNotice, setPostingNotice] = useState(false);
@@ -106,7 +106,29 @@ export default function App() {
   const myNotes = profile?.notes || [];
   const tokens = profile?.tokens ?? 0;
 
+  const getExamStatus = (ex) => {
+    const attemptsUsed = Math.max(
+      results.filter((r) => r.examId === ex.id).length,
+      attemptedIds.includes(ex.id) ? 1 : 0
+    );
+    const maxAtt = Number(ex.maxAttempts) || 0;
+    const limitReached = !isAdmin && maxAtt > 0 && attemptsUsed >= maxAtt;
+
+    const now = Date.now();
+    const startMs = ex.startTime ? new Date(ex.startTime).getTime() : 0;
+    const endMs = ex.endTime ? new Date(ex.endTime).getTime() : 0;
+    const isUpcoming = !isAdmin && startMs > 0 && now < startMs;
+    const isEnded = !isAdmin && endMs > 0 && now > endMs;
+
+    return { attemptsUsed, maxAtt, limitReached, isUpcoming, isEnded, startMs, endMs };
+  };
+
   const handleUnlockAndStart = async (exam) => {
+    const { limitReached, isUpcoming, isEnded, startMs, maxAtt } = getExamStatus(exam);
+    if (isUpcoming) return alert(`This exam starts at ${new Date(startMs).toLocaleString()}.`);
+    if (isEnded) return alert("This exam has ended.");
+    if (limitReached) return alert(`Attempt limit reached (${maxAtt}/${maxAtt}).`);
+
     if (exam.isVip && !isAdmin && !unlockedIds.includes(exam.id)) {
       const cost = Number(exam.vipCost) || 0;
       if (tokens < cost) return alert(`You need ${cost} tokens to unlock this VIP exam. You have ${tokens}.`);
@@ -117,6 +139,12 @@ export default function App() {
       });
     }
     setActiveExam(exam);
+  };
+
+  const handleDeleteNote = async (idxToRemove) => {
+    if (!window.confirm("Remove this question from your saved notes?")) return;
+    const nextNotes = myNotes.filter((_, i) => i !== idxToRemove);
+    await updateDoc(doc(db, "users", user.uid), { notes: nextNotes });
   };
 
   const handleShareExam = async (exam) => {
@@ -168,14 +196,17 @@ export default function App() {
     await deleteDoc(doc(db, "notices", id));
   };
 
+  const subjects = ["All", ...Array.from(new Set(exams.map((e) => (e.subject || "General").trim()).filter(Boolean)))];
+
   const filteredExams = exams.filter((ex) => {
+    const sub = (ex.subject || "General").trim();
+    if (subjectFilter !== "All" && sub !== subjectFilter) return false;
     if (examFilter === "normal") return !ex.isVip;
     if (examFilter === "vip") return Boolean(ex.isVip);
     if (examFilter === "completed") return attemptedIds.includes(ex.id);
     return true;
   });
 
-  // Leaderboard visibility check
   const nowMs = Date.now();
   const publishMs = lbSettings.publishAt ? new Date(lbSettings.publishAt).getTime() : 0;
   const lbAllowed = lbSettings.visible !== false && (!publishMs || nowMs >= publishMs);
@@ -185,7 +216,6 @@ export default function App() {
 
   return (
     <div style={st.shell}>
-      {/* TOP BAR */}
       <header style={st.topBar}>
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
           <div style={st.logoBox}><BookOpen size={20} color="#fff" /></div>
@@ -202,9 +232,8 @@ export default function App() {
         </div>
       </header>
 
-      {/* MAIN CONTENT */}
       <main style={st.main}>
-        {/* TAB 1: ADMIN (for admin) OR MY PROFILE (for student) */}
+        {/* TAB 1: ADMIN OR MY PROFILE */}
         {tab === "home" && (
           isAdmin ? (
             <AdminPanel onSignOut={() => signOut(auth)} />
@@ -215,32 +244,17 @@ export default function App() {
                 <div style={{ fontSize: 22, fontWeight: 800, marginTop: 2 }}>{profile?.name || "Student"}</div>
                 <div style={{ fontSize: 12, opacity: 0.8 }}>{user.email}</div>
                 <div style={st.statRow}>
-                  <div style={st.statBox}>
-                    <div style={st.statNum}>{tokens}</div>
-                    <div style={st.statLbl}>Tokens</div>
-                  </div>
-                  <div style={st.statBox}>
-                    <div style={st.statNum}>{results.length}</div>
-                    <div style={st.statLbl}>Attended</div>
-                  </div>
-                  <div style={st.statBox}>
-                    <div style={st.statNum}>{myNotes.length}</div>
-                    <div style={st.statLbl}>Notes</div>
-                  </div>
+                  <div style={st.statBox}><div style={st.statNum}>{tokens}</div><div style={st.statLbl}>Tokens</div></div>
+                  <div style={st.statBox}><div style={st.statNum}>{results.length}</div><div style={st.statLbl}>Attended</div></div>
+                  <div style={st.statBox}><div style={st.statNum}>{myNotes.length}</div><div style={st.statLbl}>Notes</div></div>
                 </div>
               </div>
 
               <div style={st.segRow}>
-                <button
-                  style={{ ...st.segBtn, ...(profileTab === "history" ? st.segActive : {}) }}
-                  onClick={() => setProfileTab("history")}
-                >
+                <button style={{ ...st.segBtn, ...(profileTab === "history" ? st.segActive : {}) }} onClick={() => setProfileTab("history")}>
                   Exam Scores ({results.length})
                 </button>
-                <button
-                  style={{ ...st.segBtn, ...(profileTab === "notes" ? st.segActive : {}) }}
-                  onClick={() => setProfileTab("notes")}
-                >
+                <button style={{ ...st.segBtn, ...(profileTab === "notes" ? st.segActive : {}) }} onClick={() => setProfileTab("notes")}>
                   Saved Notes ({myNotes.length})
                 </button>
               </div>
@@ -269,7 +283,12 @@ export default function App() {
                   )}
                   {myNotes.map((n, idx) => (
                     <div key={idx} style={st.card}>
-                      <div style={{ fontSize: 11, fontWeight: 700, color: "#4f46e5", marginBottom: 4 }}>{n.examTitle}</div>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
+                        <div style={{ fontSize: 11, fontWeight: 700, color: "#4f46e5", marginBottom: 4 }}>{n.examTitle}</div>
+                        <button style={st.delIconBtn} onClick={() => handleDeleteNote(idx)} title="Delete Note">
+                          <Trash2 size={14} color="#b91c1c" />
+                        </button>
+                      </div>
                       <div style={{ fontWeight: 700, color: "#0f172a", marginBottom: 6 }}>{n.question}</div>
                       <div style={{ fontSize: 13, color: "#15803d", fontWeight: 600 }}>Answer: {n.correctAnswer}</div>
                       {n.explanation && <div style={{ fontSize: 12, color: "#475569", marginTop: 4 }}>Reason: {n.explanation}</div>}
@@ -294,7 +313,6 @@ export default function App() {
               </div>
             </div>
 
-            {/* JOIN BY CODE */}
             <div style={st.codeBar}>
               <KeyRound size={18} color="#4f46e5" />
               <input
@@ -306,7 +324,6 @@ export default function App() {
               <button style={st.codeBtn} onClick={handleJoinByCode}>Join</button>
             </div>
 
-            {/* FILTER PILLS */}
             <div style={st.filterRow}>
               {[
                 { id: "all", label: "All" },
@@ -324,26 +341,44 @@ export default function App() {
               ))}
             </div>
 
+            {subjects.length > 2 && (
+              <div style={st.filterRow}>
+                {subjects.map((sub) => (
+                  <button
+                    key={sub}
+                    style={{ ...st.subPill, ...(subjectFilter === sub ? st.subPillActive : {}) }}
+                    onClick={() => setSubjectFilter(sub)}
+                  >
+                    {sub}
+                  </button>
+                ))}
+              </div>
+            )}
+
             {filteredExams.length === 0 && <div style={st.empty}>No exams in this category.</div>}
 
             {filteredExams.map((ex) => {
               const isUnlocked = !ex.isVip || isAdmin || unlockedIds.includes(ex.id);
-              const isDone = attemptedIds.includes(ex.id);
+              const { attemptsUsed, maxAtt, limitReached, isUpcoming, isEnded, startMs, endMs } = getExamStatus(ex);
               const code = ex.code || ex.id.slice(0, 6).toUpperCase();
+              const disabled = limitReached || isUpcoming || isEnded;
+
               return (
                 <div
                   key={ex.id}
-                  style={{
-                    ...st.examCard,
-                    borderLeft: `4px solid ${ex.isVip ? "#f59e0b" : "#4f46e5"}`,
-                  }}
+                  style={{ ...st.examCard, borderLeft: `4px solid ${ex.isVip ? "#f59e0b" : "#4f46e5"}` }}
                 >
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
                     <div>
-                      <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
                         <strong style={{ fontSize: 16, color: "#0f172a" }}>{ex.title}</strong>
                         {ex.isVip && <Crown size={15} color="#f59e0b" />}
-                        {isDone && <span style={st.doneTag}>Done</span>}
+                        <span style={st.subjectTag}>{ex.subject || "General"}</span>
+                        {attemptsUsed > 0 && (
+                          <span style={st.doneTag}>
+                            {maxAtt > 0 ? `${attemptsUsed}/${maxAtt}` : "Done"}
+                          </span>
+                        )}
                       </div>
                       <div style={{ fontSize: 12, color: "#64748b", marginTop: 4 }}>
                         {ex.questionCount || ex.questions?.length || 0} Qs • {ex.duration} min • Up to +{ex.tokenReward ?? 0} 🪙
@@ -351,6 +386,18 @@ export default function App() {
                       <div style={{ fontSize: 11, color: "#6366f1", marginTop: 3, fontWeight: 600 }}>
                         Code: {code}
                       </div>
+                      {(startMs > 0 || endMs > 0) && (
+                        <div style={{ fontSize: 11, color: isEnded ? "#b91c1c" : "#475569", marginTop: 3, display: "flex", alignItems: "center", gap: 4 }}>
+                          <Clock size={12} />
+                          {isUpcoming
+                            ? `Starts: ${new Date(startMs).toLocaleString()}`
+                            : isEnded
+                            ? `Ended: ${new Date(endMs).toLocaleString()}`
+                            : endMs > 0
+                            ? `Closes: ${new Date(endMs).toLocaleString()}`
+                            : `Started: ${new Date(startMs).toLocaleString()}`}
+                        </div>
+                      )}
                     </div>
                     <button style={st.shareBtn} onClick={() => handleShareExam(ex)} title="Share Exam">
                       <Share2 size={16} color="#4f46e5" />
@@ -358,13 +405,21 @@ export default function App() {
                   </div>
 
                   <button
+                    disabled={disabled}
                     style={{
                       ...st.startBtn,
-                      background: isUnlocked ? "#2563eb" : "#d97706",
+                      background: disabled ? "#94a3b8" : isUnlocked ? "#2563eb" : "#d97706",
+                      cursor: disabled ? "not-allowed" : "pointer",
                     }}
                     onClick={() => handleUnlockAndStart(ex)}
                   >
-                    {isUnlocked ? (
+                    {isUpcoming ? (
+                      "Upcoming Exam"
+                    ) : isEnded ? (
+                      "Exam Closed"
+                    ) : limitReached ? (
+                      `Completed (${attemptsUsed}/${maxAtt})`
+                    ) : isUnlocked ? (
                       <><Play size={15} /> Start Exam</>
                     ) : (
                       <><Lock size={15} /> Unlock ({ex.vipCost || 0} Tokens)</>
@@ -416,29 +471,16 @@ export default function App() {
         {tab === "notice" && (
           <div style={st.col}>
             <h2 style={st.secTitle}>Notice Board</h2>
-
             {isAdmin && (
               <div style={st.card}>
                 <div style={{ fontWeight: 700, color: "#312e81", marginBottom: 8 }}>Post a Notice (Admin Only)</div>
-                <input
-                  style={st.input}
-                  placeholder="Notice Title..."
-                  value={noticeTitle}
-                  onChange={(e) => setNoticeTitle(e.target.value)}
-                />
-                <textarea
-                  rows={3}
-                  style={st.input}
-                  placeholder="Write your announcement..."
-                  value={noticeBody}
-                  onChange={(e) => setNoticeBody(e.target.value)}
-                />
+                <input style={st.input} placeholder="Notice Title..." value={noticeTitle} onChange={(e) => setNoticeTitle(e.target.value)} />
+                <textarea rows={3} style={st.input} placeholder="Write your announcement..." value={noticeBody} onChange={(e) => setNoticeBody(e.target.value)} />
                 <button style={st.postBtn} disabled={postingNotice} onClick={handlePostNotice}>
                   <Plus size={16} /> {postingNotice ? "Posting..." : "Post Notice"}
                 </button>
               </div>
             )}
-
             {notices.length === 0 && <div style={st.empty}>No notices posted yet.</div>}
             {notices.map((n) => (
               <div key={n.id} style={st.card}>
@@ -460,7 +502,6 @@ export default function App() {
         )}
       </main>
 
-      {/* BOTTOM 4-TAB BAR */}
       <nav style={st.bottomNav}>
         <button style={{ ...st.navBtn, color: tab === "home" ? "#4f46e5" : "#64748b" }} onClick={() => setTab("home")}>
           {isAdmin ? <ShieldCheck size={22} /> : <User size={22} />}
@@ -505,11 +546,14 @@ const st = {
   codeBar: { display: "flex", alignItems: "center", gap: 8, background: "#fff", padding: "8px 10px", borderRadius: 12, border: "1px solid #e2e8f0" },
   codeInput: { flex: 1, border: "none", outline: "none", fontSize: 14, color: "#0f172a" },
   codeBtn: { background: "#4f46e5", color: "#fff", border: "none", borderRadius: 8, padding: "8px 14px", fontWeight: 700, fontSize: 13 },
-  filterRow: { display: "flex", gap: 8, overflowX: "auto" },
+  filterRow: { display: "flex", gap: 8, overflowX: "auto", paddingBottom: 2 },
   filterPill: { padding: "7px 14px", borderRadius: 99, border: "1px solid #cbd5e1", background: "#fff", color: "#475569", fontWeight: 700, fontSize: 13, whiteSpace: "nowrap" },
   filterActive: { background: "#312e81", color: "#fff", borderColor: "#312e81" },
+  subPill: { padding: "5px 12px", borderRadius: 8, border: "1px solid #e2e8f0", background: "#f1f5f9", color: "#475569", fontWeight: 600, fontSize: 12, whiteSpace: "nowrap" },
+  subPillActive: { background: "#e0e7ff", color: "#312e81", borderColor: "#818cf8" },
   card: { background: "#fff", borderRadius: 14, padding: 14, border: "1px solid #e2e8f0", boxShadow: "0 1px 4px rgba(0,0,0,0.03)" },
   examCard: { background: "#fff", borderRadius: 14, padding: 14, border: "1px solid #e2e8f0", boxShadow: "0 2px 8px rgba(0,0,0,0.04)", display: "flex", flexDirection: "column", gap: 12 },
+  subjectTag: { background: "#eef2ff", color: "#4f46e5", fontSize: 11, fontWeight: 700, padding: "2px 7px", borderRadius: 99 },
   doneTag: { background: "#dcfce7", color: "#15803d", fontSize: 11, fontWeight: 700, padding: "2px 7px", borderRadius: 99 },
   shareBtn: { background: "#eef2ff", border: "none", borderRadius: 8, padding: 8, cursor: "pointer" },
   startBtn: { display: "flex", alignItems: "center", justifyContent: "center", gap: 6, color: "#fff", border: "none", borderRadius: 10, padding: "11px", fontWeight: 700, fontSize: 14 },
