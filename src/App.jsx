@@ -13,12 +13,21 @@ import {
 } from "lucide-react";
 
 const ADMIN_EMAIL = "rabi144a@gmail.com";
+const APP_VERSION = "1.1.0";
 
+const EXTRA_ICONS = ["🏅", "🌟", "💎", "🛡️", "🚀"];
 const STREAK_BADGES = [
-  { days: 1, label: "1 Day", icon: "🌱" },
-  { days: 7, label: "7 Days", icon: "🔥" },
-  { days: 15, label: "15 Days", icon: "⚡" },
-  { days: 30, label: "1 Month", icon: "👑" },
+  { days: 1, label: "1 Day", reward: 5, icon: "🌱" },
+  { days: 7, label: "7 Days", reward: 10, icon: "🔥" },
+  { days: 15, label: "15 Days", reward: 20, icon: "⚡" },
+  { days: 30, label: "30 Days", reward: 30, icon: "👑" },
+  ...Array.from({ length: 22 }, (_, i) => ({
+    days: 45 + i * 15,
+    label: `${45 + i * 15} Days`,
+    reward: 30,
+    icon: EXTRA_ICONS[i % EXTRA_ICONS.length],
+  })),
+  { days: 365, label: "1 Year", reward: 50, icon: "🏆" },
 ];
 
 export default function App() {
@@ -164,6 +173,12 @@ export default function App() {
   const myNotes = profile?.notes || [];
   const tokens = profile?.tokens ?? 0;
   const streak = profile?.streak ?? 0;
+  const totalsByUid = leaderboard.reduce((acc, item) => {
+    acc[item.uid] = (acc[item.uid] || 0) + (Number(item.score) || 0);
+    return acc;
+  }, {});
+  const rankedUids = Object.entries(totalsByUid).sort((x, y) => y[1] - x[1]).map(([uid]) => uid);
+  const myRank = rankedUids.indexOf(user.uid) >= 0 ? rankedUids.indexOf(user.uid) + 1 : null;
 
   // Student Question Stats for Bar Graphic
   const totalCorrect = results.reduce((sum, r) => sum + (Number(r.correct) || 0), 0);
@@ -349,6 +364,17 @@ export default function App() {
       </header>
 
       <main style={st.main}>
+        {settings.latestVersion && settings.latestVersion !== APP_VERSION && settings.apkDownloadUrl && (
+          <div style={{ background: "linear-gradient(135deg,#059669,#10b981)", color: "#fff", borderRadius: 12, padding: "12px 14px", marginBottom: 12, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
+            <div>
+              <div style={{ fontWeight: 800, fontSize: 14 }}>Update Available (v{settings.latestVersion})</div>
+              <div style={{ fontSize: 11, opacity: 0.9 }}>New features & fixes are ready!</div>
+            </div>
+            <a href={settings.apkDownloadUrl} target="_blank" rel="noopener noreferrer" style={{ background: "#fff", color: "#047857", padding: "8px 12px", borderRadius: 8, fontWeight: 800, fontSize: 12, textDecoration: "none", whiteSpace: "nowrap" }}>
+              Update Now
+            </a>
+          </div>
+        )}
         {/* TAB 1: ADMIN OR MY PROFILE */}
         {tab === "home" && (
           isAdmin ? (
@@ -362,7 +388,10 @@ export default function App() {
                     <div style={{ fontSize: 22, fontWeight: 800, marginTop: 2 }}>{profile?.name || "Student"}</div>
                     <div style={{ fontSize: 12, opacity: 0.85 }}>{user.email}</div>
                   </div>
-                  <span style={st.favBadge}><Flame size={12} style={{ display: "inline", verticalAlign: "-2px" }} /> {streak}d Streak</span>
+                  <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 5 }}>
+                    {myRank && <span style={{ ...st.favBadge, background: "#fef3c7", color: "#92400e" }}>🏆 Rank #{myRank}</span>}
+                    <span style={st.favBadge}><Flame size={12} style={{ display: "inline", verticalAlign: "-2px" }} /> {streak}d Streak</span>
+                  </div>
                 </div>
                 <div style={st.statRow}>
                   <div style={st.statBox}><div style={st.statNum}>{tokens}</div><div style={st.statLbl}>Tokens</div></div>
@@ -374,7 +403,7 @@ export default function App() {
               {/* STREAK BADGES */}
               <div style={{ ...st.card, background: c.card, borderColor: c.border }}>
                 <div style={{ fontWeight: 800, fontSize: 14, color: c.title, marginBottom: 8 }}>Streak Badges ({streak} {streak === 1 ? "Day" : "Days"})</div>
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1fr", gap: 6 }}>
+                <div style={{ display: "flex", gap: 8, overflowX: "auto", paddingBottom: 4 }}>
                   {STREAK_BADGES.map((b) => {
                     const unlocked = streak >= b.days;
                     return (
@@ -382,9 +411,12 @@ export default function App() {
                         key={b.days}
                         style={{
                           textAlign: "center",
-                          padding: "8px 4px",
+                          minWidth: 74,
+                          flexShrink: 0,
+                          padding: "8px 6px",
                           borderRadius: 10,
-                          border: `1px solid ${unlocked ? "#f59e0b" : c.border}`, background: unlocked ? (dark ? "#451a03" : "#fef3c7") : (dark ? "#0f172a" : "#f8fafc"), opacity: unlocked ? 1 : 0.55, }} > <div style={{ fontSize: 20 }}>{b.icon}</div> <div style={{ fontSize: 11, fontWeight: 700, color: unlocked ? (dark ? "#fde68a" : "#92400e") : c.muted, marginTop: 2 }}>{b.label}</div> </div> ); })} </div> </div>  {/* PERFORMANCE BAR GRAPHIC */} <div style={{ ...st.card, background: c.card, borderColor: c.border }}> <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}> <span style={{ fontWeight: 800, fontSize: 14, color: c.title }}>Question Accuracy</span> <span style={{ fontSize: 12, fontWeight: 700, color: "#15803d" }}>{totalAnswered} Qs Solved</span> </div> <div style={{ height: 14, borderRadius: 99, overflow: "hidden", display: "flex", background: dark ? "#0f172a" : "#e2e8f0" }}> {correctPct > 0 && <div style={{ width: `${correctPct}%`, background: "#22c55e" }} />}
+                          border: `1px solid ${unlocked ? "#f59e0b" : c.border}`, background: unlocked ? (dark ? "#451a03" : "#fef3c7") : (dark ? "#0f172a" : "#f8fafc"), opacity: unlocked ? 1 : 0.55, }} > <div style={{ fontSize: 20 }}>{b.icon}</div> <div style={{ fontSize: 11, fontWeight: 700, color: unlocked ? (dark ? "#fde68a" : "#92400e") : c.muted, marginTop: 2 }}>{b.label}</div>
+                        <div style={{ fontSize: 10, fontWeight: 700, color: unlocked ? "#15803d" : c.muted }}>+{b.reward}🪙</div> </div> ); })} </div> </div>  {/* PERFORMANCE BAR GRAPHIC */} <div style={{ ...st.card, background: c.card, borderColor: c.border }}> <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}> <span style={{ fontWeight: 800, fontSize: 14, color: c.title }}>Question Accuracy</span> <span style={{ fontSize: 12, fontWeight: 700, color: "#15803d" }}>{totalAnswered} Qs Solved</span> </div> <div style={{ height: 14, borderRadius: 99, overflow: "hidden", display: "flex", background: dark ? "#0f172a" : "#e2e8f0" }}> {correctPct > 0 && <div style={{ width: `${correctPct}%`, background: "#22c55e" }} />}
                   {wrongPct > 0 && <div style={{ width: `${wrongPct}\%`, background: "#ef4444" }} />} {skippedPct > 0 && <div style={{ width: `${skippedPct}%`, background: "#94a3b8" }} />}
                 </div>
                 <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, marginTop: 8, color: c.muted }}>

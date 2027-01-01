@@ -48,6 +48,8 @@ export default function AdminPanel({ onSignOut, dark = false }) {
   const [bulkOpen, setBulkOpen] = useState(false);
   const [bulkText, setBulkText] = useState('');
   const [saving, setSaving] = useState(false);
+  const [appVer, setAppVer] = useState("1.1.0");
+  const [apkUrl, setApkUrl] = useState("");
 
   const loadData = async () => {
     try {
@@ -71,6 +73,8 @@ export default function AdminPanel({ onSignOut, dark = false }) {
           .map((d) => ({ id: d.id, ...d.data() }))
           .sort((a, b) => (Number(b.score) || 0) - (Number(a.score) || 0))
       );
+      const appSnap = await getDoc(doc(db, 'settings', 'app')).catch(() => null);
+      if (appSnap && appSnap.exists()) { setAppVer(appSnap.data().latestVersion || "1.1.0"); setApkUrl(appSnap.data().apkDownloadUrl || ""); }
       const setSnap = await getDoc(doc(db, 'settings', 'leaderboard')).catch(() => null);
       if (setSnap && setSnap.exists()) {
         const d = setSnap.data();
@@ -330,6 +334,19 @@ export default function AdminPanel({ onSignOut, dark = false }) {
               </button>
             </div>
           )}
+        </div>
+
+        {/* APP UPDATE CONTROL */}
+        <div style={s.card}>
+          <div style={{ fontWeight: 800, color: "#1e1b4b", fontSize: 15, marginBottom: 8 }}>Push App Update</div>
+          <label style={s.label}>Latest Version (e.g. 1.2.0)</label>
+          <input style={s.input} value={appVer} onChange={(e) => setAppVer(e.target.value)} placeholder="1.2.0" />
+          <label style={s.label}>Direct APK Download Link</label>
+          <input style={s.input} value={apkUrl} onChange={(e) => setApkUrl(e.target.value)} placeholder="https://github.com/.../releases/latest/download/Adhyayan.apk" />
+          <button style={{ ...s.primaryBtn, width: "100%" }} onClick={async () => {
+            await setDoc(doc(db, "settings", "app"), { latestVersion: appVer.trim(), apkDownloadUrl: apkUrl.trim() }, { merge: true });
+            alert("Update alert sent to all students!");
+          }}>Save & Notify Students</button>
         </div>
 
         {/* STUDENT PROGRESSION BARS */}

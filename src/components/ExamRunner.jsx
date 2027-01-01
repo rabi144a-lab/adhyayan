@@ -144,7 +144,7 @@ export default function ExamRunner({ exam, user, userProfile, practiceMode = fal
     const isFirstAttempt = !(userProfile?.attemptedExams || []).includes(exam.id);
     const earnedTokens = isFirstAttempt ? Math.round(((Number(exam.tokenReward) || 0) * percentage) / 100) : 0;
 
-    // Calculate Daily Streak
+    // Calculate Daily Streak & Milestone Token Rewards (up to 1 Year)
     const todayStr = new Date().toISOString().slice(0, 10);
     const yestStr = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
     const lastDate = userProfile?.lastExamDate || "";
@@ -152,6 +152,15 @@ export default function ExamRunner({ exam, user, userProfile, practiceMode = fal
     if (lastDate !== todayStr) {
       nextStreak = lastDate === yestStr ? nextStreak + 1 : 1;
     }
+    const milestones = [
+      { d: 1, t: 5 }, { d: 7, t: 10 }, { d: 15, t: 20 }, { d: 30, t: 30 },
+      ...Array.from({ length: 22 }, (_, i) => ({ d: 45 + i * 15, t: 30 })),
+      { d: 365, t: 50 },
+    ];
+    const claimed = userProfile?.claimedStreaks || [];
+    const newlyEarned = milestones.filter((m) => nextStreak >= m.d && !claimed.includes(m.d));
+    const streakBonus = newlyEarned.reduce((sum, m) => sum + m.t, 0);
+    const nextClaimed = [...claimed, ...newlyEarned.map((m) => m.d)];
 
     try {
       await addDoc(collection(db, "results"), {
@@ -174,11 +183,10 @@ export default function ExamRunner({ exam, user, userProfile, practiceMode = fal
         updatedAt: serverTimestamp(),
       });
 
-      const userPatch = { streak: nextStreak, lastExamDate: todayStr };
-      if (isFirstAttempt) {
-        userPatch.tokens = increment(earnedTokens);
-        userPatch.attemptedExams = arrayUnion(exam.id);
-      }
+      const totalTokenGain = (isFirstAttempt ? earnedTokens : 0) + streakBonus;
+      const userPatch = { streak: nextStreak, lastExamDate: todayStr, claimedStreaks: nextClaimed };
+      if (totalTokenGain > 0) userPatch.tokens = increment(totalTokenGain);
+      if (isFirstAttempt) userPatch.attemptedExams = arrayUnion(exam.id);
       await updateDoc(doc(db, "users", user.uid), userPatch);
 
       setResultSummary({ score, total, percentage: percentage.toFixed(1), correct, wrong, skipped, earnedTokens, mistakes });
