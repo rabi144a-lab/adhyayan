@@ -272,6 +272,20 @@ export default function App() {
     await updateDoc(doc(db, "users", user.uid), { notes: nextNotes });
   };
 
+    const handleShareApp = async () => {
+    const link = settings.apkDownloadUrl || "https://github.com/rabi144a-lab/adhyayan/releases/latest/download/Adhyayan.apk";
+    const text = "Download the Adhyayan Mock Test App here:\n" + link;
+    if (navigator.share) {
+      try { await navigator.share({ title: "Adhyayan App", text, url: link }); return; } catch {}
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      alert("App download link copied! Paste it on WhatsApp.");
+    } catch {
+      alert("Download Link: " + link);
+    }
+  };
+
   const handleShareExam = async (exam) => {
     const code = exam.code || exam.id.slice(0, 6).toUpperCase();
     const text = `Take the "${exam.title}" exam on Adhyayan!\nExam Code: ${code}\nOpen Adhyayan → Exam → Enter Code: ${code}`;
@@ -354,6 +368,9 @@ export default function App() {
           <div style={{ ...st.tokenPill, background: c.pillBg, color: c.pillText }}>
             <Coins size={14} color="#6366f1" /> {tokens}
           </div>
+          <button style={{ ...st.iconBtn, background: c.pillBg, borderRadius: 99 }} onClick={handleShareApp} title="Share App">
+            <Share2 size={16} color="#4f46e5" />
+          </button>
           <button style={{ ...st.iconBtn, background: c.pillBg, borderRadius: 99 }} onClick={toggleDark} title="Toggle Dark Mode">
             {dark ? <Sun size={17} color="#fbbf24" /> : <Moon size={17} color="#4f46e5" />}
           </button>
