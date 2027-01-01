@@ -12,7 +12,7 @@ import {
   BookOpen, Trophy, Bell, User, ShieldCheck, Coins, Lock, Crown, LogOut, Play, Share2, Trash2, Plus, KeyRound, Clock, Headphones, Phone, Mail, Edit3, Check, Sun, Moon, RotateCcw, Flame
 } from "lucide-react";
 
-const ADMIN_EMAIL = "rabi144a@gmail.com";
+const ADMIN_EMAIL = "adhyayan631@gmail.com";
 const APP_VERSION = "1.1.0";
 
 const EXTRA_ICONS = ["🏅", "🌟", "💎", "🛡️", "🚀"];
