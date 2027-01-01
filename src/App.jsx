@@ -2,14 +2,14 @@ import React, { useState, useEffect } from "react";
 import { auth, db } from "./firebase";
 import { onAuthStateChanged, signOut } from "firebase/auth";
 import {
-  collection, doc, onSnapshot, query, where, updateDoc, increment, arrayUnion, addDoc, deleteDoc, serverTimestamp
+  collection, doc, onSnapshot, query, where, updateDoc, setDoc, increment, arrayUnion, addDoc, deleteDoc, serverTimestamp
 } from "firebase/firestore";
 import { THEMES } from "./themes";
 import AuthScreen from "./components/AuthScreen";
 import ExamRunner from "./components/ExamRunner";
 import AdminPanel from "./components/AdminPanel";
 import {
-  BookOpen, Trophy, Bell, User, ShieldCheck, Coins, Lock, Crown, LogOut, Play, Share2, Trash2, Plus, KeyRound, Clock
+  BookOpen, Trophy, Bell, User, ShieldCheck, Coins, Lock, Crown, LogOut, Play, Share2, Trash2, Plus, KeyRound, Clock, Headphones, Phone, Mail, Edit3, Check
 } from "lucide-react";
 
 const ADMIN_EMAIL = "rabi144a@gmail.com";
@@ -18,7 +18,12 @@ export default function App() {
   const [user, setUser] = useState(null);
   const [authReady, setAuthReady] = useState(false);
   const [profile, setProfile] = useState(null);
-  const [settings, setSettings] = useState({ themeId: "indigo" });
+  const [settings, setSettings] = useState({
+    themeId: "indigo",
+    supportPhone: "",
+    supportEmail: ADMIN_EMAIL,
+    supportNote: "Need help with exams or tokens? Contact us.",
+  });
   const [lbSettings, setLbSettings] = useState({ visible: true, activeExamId: "all", publishAt: "" });
   const [exams, setExams] = useState([]);
   const [results, setResults] = useState([]);
@@ -30,11 +35,18 @@ export default function App() {
   const [examFilter, setExamFilter] = useState("all");
   const [subjectFilter, setSubjectFilter] = useState("All");
   const [joinCode, setJoinCode] = useState("");
-  const [profileTab, setProfileTab] = useState("history");
+  const [profileTab, setProfileTab] = useState("history"); // history | notes | details
 
+  // Student Details Form
+  const [detailsForm, setDetailsForm] = useState({ name: "", phone: "", address: "", favouriteSubject: "" });
+  const [savingDetails, setSavingDetails] = useState(false);
+
+  // Notice & Customer Care (Admin only)
   const [noticeTitle, setNoticeTitle] = useState("");
   const [noticeBody, setNoticeBody] = useState("");
   const [postingNotice, setPostingNotice] = useState(false);
+  const [editingCare, setEditingCare] = useState(false);
+  const [careForm, setCareForm] = useState({ supportPhone: "", supportEmail: ADMIN_EMAIL, supportNote: "" });
 
   const theme = THEMES[settings.themeId] || THEMES.indigo;
   const isAdmin = user?.email?.toLowerCase() === ADMIN_EMAIL.toLowerCase();
@@ -51,7 +63,15 @@ export default function App() {
     const unsubs = [];
 
     unsubs.push(onSnapshot(doc(db, "settings", "app"), (snap) => {
-      if (snap.exists()) setSettings((prev) => ({ ...prev, ...snap.data() }));
+      if (snap.exists()) {
+        const d = snap.data();
+        setSettings((prev) => ({ ...prev, ...d }));
+        setCareForm({
+          supportPhone: d.supportPhone || "",
+          supportEmail: d.supportEmail || ADMIN_EMAIL,
+          supportNote: d.supportNote || "Need help with exams or tokens? Contact us.",
+        });
+      }
     }, () => {}));
 
     unsubs.push(onSnapshot(doc(db, "settings", "leaderboard"), (snap) => {
@@ -59,7 +79,16 @@ export default function App() {
     }, () => {}));
 
     unsubs.push(onSnapshot(doc(db, "users", user.uid), (snap) => {
-      if (snap.exists()) setProfile(snap.data());
+      if (snap.exists()) {
+        const d = snap.data();
+        setProfile(d);
+        setDetailsForm({
+          name: d.name || "",
+          phone: d.phone || "",
+          address: d.address || "",
+          favouriteSubject: d.favouriteSubject || "",
+        });
+      }
     }, () => {}));
 
     unsubs.push(onSnapshot(collection(db, "exams"), (snap) => {
@@ -139,6 +168,40 @@ export default function App() {
       });
     }
     setActiveExam(exam);
+  };
+
+  const handleSaveDetails = async () => {
+    if (!detailsForm.name.trim()) return alert("Please enter your name.");
+    setSavingDetails(true);
+    try {
+      await setDoc(doc(db, "users", user.uid), {
+        name: detailsForm.name.trim(),
+        phone: detailsForm.phone.trim(),
+        address: detailsForm.address.trim(),
+        favouriteSubject: detailsForm.favouriteSubject.trim(),
+        email: user.email,
+        updatedAt: serverTimestamp(),
+      }, { merge: true });
+      alert("Profile details saved!");
+    } catch (e) {
+      alert("Error saving details: " + e.message);
+    } finally {
+      setSavingDetails(false);
+    }
+  };
+
+  const handleSaveCare = async () => {
+    try {
+      await setDoc(doc(db, "settings", "app"), {
+        supportPhone: careForm.supportPhone.trim(),
+        supportEmail: careForm.supportEmail.trim(),
+        supportNote: careForm.supportNote.trim(),
+      }, { merge: true });
+      setEditingCare(false);
+      alert("Customer care updated!");
+    } catch (e) {
+      alert("Error: " + e.message);
+    }
   };
 
   const handleDeleteNote = async (idxToRemove) => {
@@ -240,9 +303,16 @@ export default function App() {
           ) : (
             <div style={st.col}>
               <div style={st.heroCard}>
-                <div style={{ fontSize: 13, opacity: 0.85 }}>Student Profile</div>
-                <div style={{ fontSize: 22, fontWeight: 800, marginTop: 2 }}>{profile?.name || "Student"}</div>
-                <div style={{ fontSize: 12, opacity: 0.8 }}>{user.email}</div>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
+                  <div>
+                    <div style={{ fontSize: 12, opacity: 0.85, letterSpacing: 0.5, textTransform: "uppercase" }}>Student Profile</div>
+                    <div style={{ fontSize: 22, fontWeight: 800, marginTop: 2 }}>{profile?.name || "Student"}</div>
+                    <div style={{ fontSize: 12, opacity: 0.85 }}>{user.email}</div>
+                  </div>
+                  {profile?.favouriteSubject && (
+                    <span style={st.favBadge}>★ {profile.favouriteSubject}</span>
+                  )}
+                </div>
                 <div style={st.statRow}>
                   <div style={st.statBox}><div style={st.statNum}>{tokens}</div><div style={st.statLbl}>Tokens</div></div>
                   <div style={st.statBox}><div style={st.statNum}>{results.length}</div><div style={st.statLbl}>Attended</div></div>
@@ -250,12 +320,15 @@ export default function App() {
                 </div>
               </div>
 
-              <div style={st.segRow}>
+              <div style={st.segRow3}>
                 <button style={{ ...st.segBtn, ...(profileTab === "history" ? st.segActive : {}) }} onClick={() => setProfileTab("history")}>
-                  Exam Scores ({results.length})
+                  Scores ({results.length})
                 </button>
                 <button style={{ ...st.segBtn, ...(profileTab === "notes" ? st.segActive : {}) }} onClick={() => setProfileTab("notes")}>
-                  Saved Notes ({myNotes.length})
+                  Notes ({myNotes.length})
+                </button>
+                <button style={{ ...st.segBtn, ...(profileTab === "details" ? st.segActive : {}) }} onClick={() => setProfileTab("details")}>
+                  My Details
                 </button>
               </div>
 
@@ -294,6 +367,45 @@ export default function App() {
                       {n.explanation && <div style={{ fontSize: 12, color: "#475569", marginTop: 4 }}>Reason: {n.explanation}</div>}
                     </div>
                   ))}
+                </div>
+              )}
+
+              {profileTab === "details" && (
+                <div style={st.card}>
+                  <div style={{ fontWeight: 800, color: "#1e1b4b", fontSize: 16, marginBottom: 12 }}>Personal Details</div>
+                  <label style={st.fieldLabel}>Full Name</label>
+                  <input
+                    style={st.input}
+                    placeholder="Enter your full name"
+                    value={detailsForm.name}
+                    onChange={(e) => setDetailsForm({ ...detailsForm, name: e.target.value })}
+                  />
+                  <label style={st.fieldLabel}>Phone Number</label>
+                  <input
+                    type="tel"
+                    style={st.input}
+                    placeholder="e.g., 9876543210"
+                    value={detailsForm.phone}
+                    onChange={(e) => setDetailsForm({ ...detailsForm, phone: e.target.value })}
+                  />
+                  <label style={st.fieldLabel}>Address</label>
+                  <textarea
+                    rows={2}
+                    style={st.input}
+                    placeholder="Village / Town, District"
+                    value={detailsForm.address}
+                    onChange={(e) => setDetailsForm({ ...detailsForm, address: e.target.value })}
+                  />
+                  <label style={st.fieldLabel}>Favourite Subject</label>
+                  <input
+                    style={st.input}
+                    placeholder="e.g., English, History, Science"
+                    value={detailsForm.favouriteSubject}
+                    onChange={(e) => setDetailsForm({ ...detailsForm, favouriteSubject: e.target.value })}
+                  />
+                  <button style={{ ...st.postBtn, background: "#4f46e5", marginTop: 6 }} disabled={savingDetails} onClick={handleSaveDetails}>
+                    <Check size={16} /> {savingDetails ? "Saving..." : "Save Details"}
+                  </button>
                 </div>
               )}
             </div>
@@ -467,7 +579,7 @@ export default function App() {
           </div>
         )}
 
-        {/* TAB 4: NOTICE */}
+        {/* TAB 4: NOTICE + COMPACT CUSTOMER CARE */}
         {tab === "notice" && (
           <div style={st.col}>
             <h2 style={st.secTitle}>Notice Board</h2>
@@ -498,6 +610,47 @@ export default function App() {
                 </div>
               </div>
             ))}
+
+            {/* COMPACT CUSTOMER CARE FOOTER */}
+            <div style={st.careCard}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 6, fontWeight: 700, fontSize: 13, color: "#312e81" }}>
+                  <Headphones size={15} color="#4f46e5" /> Customer Care
+                </div>
+                {isAdmin && (
+                  <button style={st.careEditBtn} onClick={() => setEditingCare(!editingCare)}>
+                    <Edit3 size={12} /> {editingCare ? "Cancel" : "Edit"}
+                  </button>
+                )}
+              </div>
+
+              {editingCare ? (
+                <div style={{ marginTop: 8 }}>
+                  <input style={st.careInput} placeholder="Support Phone / WhatsApp" value={careForm.supportPhone} onChange={(e) => setCareForm({ ...careForm, supportPhone: e.target.value })} />
+                  <input style={st.careInput} placeholder="Support Email" value={careForm.supportEmail} onChange={(e) => setCareForm({ ...careForm, supportEmail: e.target.value })} />
+                  <input style={st.careInput} placeholder="Short help message" value={careForm.supportNote} onChange={(e) => setCareForm({ ...careForm, supportNote: e.target.value })} />
+                  <button style={{ ...st.codeBtn, width: "100%", marginTop: 4 }} onClick={handleSaveCare}>Save Support Info</button>
+                </div>
+              ) : (
+                <>
+                  <div style={{ fontSize: 12, color: "#64748b", marginTop: 4 }}>
+                    {settings.supportNote || "Need help with exams or tokens? Contact us."}
+                  </div>
+                  <div style={{ display: "flex", gap: 8, marginTop: 8, flexWrap: "wrap" }}>
+                    {settings.supportPhone && (
+                      <a href={`tel:${settings.supportPhone}`} style={st.carePill}>
+                        <Phone size={12} /> {settings.supportPhone}
+                      </a>
+                    )}
+                    {settings.supportEmail && (
+                      <a href={`mailto:${settings.supportEmail}`} style={st.carePill}>
+                        <Mail size={12} /> {settings.supportEmail}
+                      </a>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
           </div>
         )}
       </main>
@@ -536,13 +689,15 @@ const st = {
   col: { display: "flex", flexDirection: "column", gap: 12 },
   secTitle: { margin: "4px 0", fontSize: 20, fontWeight: 800, color: "#1e1b4b" },
   heroCard: { background: "linear-gradient(135deg,#312e81,#4f46e5)", color: "#fff", borderRadius: 16, padding: 18, boxShadow: "0 6px 18px rgba(79,70,229,0.22)" },
+  favBadge: { background: "rgba(255,255,255,0.18)", padding: "4px 10px", borderRadius: 99, fontSize: 11, fontWeight: 700 },
   statRow: { display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8, marginTop: 14 },
   statBox: { background: "rgba(255,255,255,0.14)", borderRadius: 10, padding: "10px 6px", textAlign: "center" },
   statNum: { fontSize: 18, fontWeight: 800 },
   statLbl: { fontSize: 11, opacity: 0.85 },
-  segRow: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 },
-  segBtn: { padding: "10px", borderRadius: 10, border: "1px solid #cbd5e1", background: "#fff", fontWeight: 700, color: "#475569" },
+  segRow3: { display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 6 },
+  segBtn: { padding: "9px 6px", borderRadius: 10, border: "1px solid #cbd5e1", background: "#fff", fontWeight: 700, color: "#475569", fontSize: 12 },
   segActive: { background: "#4f46e5", color: "#fff", borderColor: "#4f46e5" },
+  fieldLabel: { display: "block", fontSize: 12, fontWeight: 700, color: "#475569", marginBottom: 4 },
   codeBar: { display: "flex", alignItems: "center", gap: 8, background: "#fff", padding: "8px 10px", borderRadius: 12, border: "1px solid #e2e8f0" },
   codeInput: { flex: 1, border: "none", outline: "none", fontSize: 14, color: "#0f172a" },
   codeBtn: { background: "#4f46e5", color: "#fff", border: "none", borderRadius: 8, padding: "8px 14px", fontWeight: 700, fontSize: 13 },
@@ -559,9 +714,13 @@ const st = {
   startBtn: { display: "flex", alignItems: "center", justifyContent: "center", gap: 6, color: "#fff", border: "none", borderRadius: 10, padding: "11px", fontWeight: 700, fontSize: 14 },
   scoreBadge: { background: "#dcfce7", color: "#15803d", padding: "3px 10px", borderRadius: 99, fontWeight: 800, fontSize: 13 },
   rankCircle: { width: 34, height: 34, borderRadius: 99, display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 800, fontSize: 13 },
-  input: { width: "100%", boxSizing: "border-box", padding: 10, borderRadius: 8, border: "1px solid #cbd5e1", marginBottom: 8, fontSize: 14 },
+  input: { width: "100%", boxSizing: "border-box", padding: 10, borderRadius: 8, border: "1px solid #cbd5e1", marginBottom: 10, fontSize: 14, background: "#fff", color: "#0f172a" },
   postBtn: { display: "flex", alignItems: "center", justifyContent: "center", gap: 6, width: "100%", background: "#15803d", color: "#fff", border: "none", borderRadius: 10, padding: 11, fontWeight: 700 },
   delIconBtn: { background: "#fee2e2", border: "none", borderRadius: 8, padding: 6 },
+  careCard: { marginTop: 10, background: "linear-gradient(135deg,#f8fafc,#eef2ff)", border: "1px solid #c7d2fe", borderRadius: 12, padding: "10px 12px" },
+  careEditBtn: { display: "flex", alignItems: "center", gap: 4, background: "#e0e7ff", color: "#312e81", border: "none", borderRadius: 6, padding: "4px 8px", fontSize: 11, fontWeight: 700 },
+  careInput: { width: "100%", boxSizing: "border-box", padding: "7px 9px", borderRadius: 6, border: "1px solid #cbd5e1", marginBottom: 6, fontSize: 12, background: "#fff" },
+  carePill: { display: "inline-flex", alignItems: "center", gap: 5, background: "#fff", border: "1px solid #c7d2fe", color: "#312e81", padding: "5px 10px", borderRadius: 99, fontSize: 12, fontWeight: 700, textDecoration: "none" },
   empty: { textAlign: "center", color: "#64748b", padding: 28, background: "#fff", borderRadius: 14, border: "1px dashed #cbd5e1", fontSize: 14 },
   bottomNav: { position: "fixed", bottom: 0, left: 0, right: 0, background: "#fff", borderTop: "1px solid #e2e8f0", display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1fr", padding: "8px 0", zIndex: 30 },
   navBtn: { display: "flex", flexDirection: "column", alignItems: "center", gap: 3, background: "transparent", border: "none", fontSize: 11, fontWeight: 700 },

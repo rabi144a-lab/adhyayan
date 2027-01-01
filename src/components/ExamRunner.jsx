@@ -234,6 +234,13 @@ export default function ExamRunner({ exam, user, userProfile, onClose }) {
           </button>
         </div>
 
+        {q.imageUrl && (
+          <img
+            src={q.imageUrl}
+            alt="Question visual"
+            style={{ width: "100%", maxHeight: 220, objectFit: "contain", borderRadius: 10, border: "1px solid #e2e8f0", marginBottom: 12, background: "#f8fafc" }}
+          />
+        )}
         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
           {(q.options || []).map((opt, idx) => {
             const active = answers[current] === idx;

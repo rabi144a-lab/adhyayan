@@ -26,6 +26,7 @@ const EMPTY_Q = () => ({
   options: ['', '', '', ''],
   correctIndex: 0,
   explanation: '',
+  imageUrl: '',
 });
 
 export default function AdminPanel({ onSignOut }) {
@@ -124,6 +125,7 @@ export default function AdminPanel({ onSignOut }) {
       options: q.options?.length === 4 ? [...q.options] : ['', '', '', ''],
       correctIndex: keys[i]?.correctIndex ?? q.correctIndex ?? 0,
       explanation: keys[i]?.explanation ?? q.explanation ?? '',
+      imageUrl: q.imageUrl || '',
     }));
     setQuestions(qs.length ? qs : [EMPTY_Q()]);
     setBulkOpen(false);
@@ -219,8 +221,8 @@ export default function AdminPanel({ onSignOut }) {
         shuffleOptions: Boolean(form.shuffleOptions),
         startTime: form.startTime || '',
         endTime: form.endTime || '',
-        questions: validQs.map(({ text, options, correctIndex, explanation }) => ({
-          text, question: text, options, correctIndex, explanation,
+        questions: validQs.map(({ text, options, correctIndex, explanation, imageUrl }) => ({
+          text, question: text, options, correctIndex, explanation, imageUrl: imageUrl || '',
         })),
         questionCount: validQs.length,
         updatedAt: serverTimestamp(),
@@ -337,6 +339,13 @@ export default function AdminPanel({ onSignOut }) {
               <div style={{ marginTop: 6, fontSize: 13, fontWeight: 600, color: '#15803d' }}>
                 Tokens: {st.tokens ?? 0}
               </div>
+              {(st.phone || st.favouriteSubject || st.address) && (
+                <div style={{ marginTop: 6, fontSize: 12, color: '#475569', borderTop: '1px solid #f1f5f9', paddingTop: 6, display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  {st.phone && <div>📞 {st.phone}</div>}
+                  {st.favouriteSubject && <div>★ Fav Subject: {st.favouriteSubject}</div>}
+                  {st.address && <div>📍 {st.address}</div>}
+                </div>
+              )}
             </div>
           ))}
         </div>
@@ -571,6 +580,13 @@ export default function AdminPanel({ onSignOut }) {
                     />
                   </div>
                 ))}
+              </div>
+              <div style={{ marginTop: 10 }}>
+                <label style={s.label}>Image URL (Optional):</label>
+                <input style={s.input} placeholder="Paste image link (https://...)" value={q.imageUrl || ''} onChange={(e) => updateQ(qIdx, { imageUrl: e.target.value })} />
+                {q.imageUrl && (
+                  <img src={q.imageUrl} alt="Preview" style={{ width: '100%', maxHeight: 140, objectFit: 'contain', borderRadius: 8, border: '1px solid #e2e8f0', marginBottom: 6 }} />
+                )}
               </div>
               <div style={{ marginTop: 10 }}>
                 <label style={s.label}>Reason:</label>
